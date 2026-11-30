@@ -40,6 +40,10 @@ class Api {
             defaultValue: 'http://localhost:8080/api',
           );
   final String url;
+
+  /// GitHub Pages solo sirve la interfaz estática: no puede alcanzar el
+  /// PostgreSQL que se ejecuta en la computadora de quien presenta.
+  bool get isPublicDemo => Uri.base.host.endsWith('github.io');
   Future<Map<String, dynamic>> getDashboard() async {
     final r = await http
         .get(Uri.parse('$url/dashboard'))
@@ -164,6 +168,29 @@ class DemoStore {
     return null;
   }
 
+  /// Misma regla tarifaria vigente sembrada para el piloto: Bs 20 hasta
+  /// 5 kg y Bs 2 por cada kg adicional. Así la demo pública no inventa un
+  /// precio distinto al de la API local.
+  static Map<String, dynamic> quote({
+    required String origin,
+    required String destination,
+    required double weightKg,
+  }) {
+    const base = 20.0;
+    const included = 5.0;
+    const additional = 2.0;
+    final extra = (weightKg - included).clamp(0.0, double.infinity);
+    return {
+      'tariffId': 'DEMO-VIGENTE',
+      'route': '$origin → $destination',
+      'baseAmount': base,
+      'includedKg': included,
+      'additionalKgAmount': additional,
+      'extraKg': extra,
+      'fee': base + extra * additional,
+    };
+  }
+
   static Map<String, dynamic> create(Map<String, dynamic> request) {
     final code = 'ENC${_next.toString().padLeft(9, '0')}';
     _next++;
@@ -171,13 +198,20 @@ class DemoStore {
       'code': code,
       'route': '${request['origin']} → ${request['destination']}',
       'status': 'RECIBIDA',
-      'balance': 0.0,
+      'balance': request['fee'] ?? 0.0,
+      'senderName': (request['sender'] as Map?)?['name'],
+      'recipientName': (request['recipient'] as Map?)?['name'],
+      'packageDescription': (request['package'] as Map?)?['description'],
+      'weightKg': (request['package'] as Map?)?['weightKg'],
+      'fee': request['fee'] ?? 0.0,
+      'paymentMode': 'PENDIENTE_DE_COBRO',
+      'createdAt': 'Ahora',
       'events': [
         {'type': 'RECIBIDA', 'at': 'Ahora', 'agency': request['origin']},
       ],
     };
     _shipments.add(shipment);
-    return {'code': code, 'fee': 0.0};
+    return {'code': code, 'fee': request['fee'] ?? 0.0};
   }
 
   static Map<String, dynamic>? advance(String code) {
@@ -1062,17 +1096,19 @@ class _RegisterState extends State<Register> {
       quoteError = null;
     });
     try {
-      final quote = await widget.api.quote(
-        origin: origin,
-        destination: dest,
-        weightKg: kg,
-      );
+      final quote = widget.api.isPublicDemo
+          ? DemoStore.quote(origin: origin, destination: dest, weightKg: kg)
+          : await widget.api.quote(
+              origin: origin,
+              destination: dest,
+              weightKg: kg,
+            );
       if (mounted) setState(() => tariff = quote);
     } catch (e) {
       if (mounted) {
         setState(() {
           tariff = null;
-          quoteError = 'No fue posible calcular la tarifa: $e';
+          quoteError = 'No fue posible calcular la tarifa. Verifica la API local.';
         });
       }
     } finally {
@@ -1084,18 +1120,31 @@ class _RegisterState extends State<Register> {
     if (!form.currentState!.validate()) {
       return;
     }
+    final kg = double.tryParse(weight.text.replaceAll(',', '.'));
+    if (kg == null) return;
     setState(() => sending = true);
+    final request = <String, dynamic>{
+      'origin': origin,
+      'destination': dest,
+      'sender': {'name': sender.text, 'document': sdoc.text},
+      'recipient': {'name': recipient.text, 'document': rdoc.text},
+      'package': {'description': desc.text, 'weightKg': kg},
+    };
     try {
-      final r = await widget.api.create({
-        'origin': origin,
-        'destination': dest,
-        'sender': {'name': sender.text, 'document': sdoc.text},
-        'recipient': {'name': recipient.text, 'document': rdoc.text},
-        'package': {
-          'description': desc.text,
-          'weightKg': double.parse(weight.text),
-        },
-      });
+      if (widget.api.isPublicDemo) {
+        final quote = tariff ??
+            DemoStore.quote(origin: origin, destination: dest, weightKg: kg);
+        final r = DemoStore.create({...request, 'fee': quote['fee']});
+        await widget.onCreated();
+        if (mounted) {
+          setState(
+            () => result =
+                'Guía ${r['code']} registrada. Costo de envío: Bs ${((r['fee'] as num?) ?? 0).toStringAsFixed(2)}. Ya puedes rastrearla.',
+          );
+        }
+        return;
+      }
+      final r = await widget.api.create(request);
       await widget.onCreated();
       if (mounted) {
         setState(
@@ -1104,21 +1153,14 @@ class _RegisterState extends State<Register> {
         );
       }
     } catch (_) {
-      final r = DemoStore.create({
-        'origin': origin,
-        'destination': dest,
-        'sender': {'name': sender.text, 'document': sdoc.text},
-        'recipient': {'name': recipient.text, 'document': rdoc.text},
-        'package': {
-          'description': desc.text,
-          'weightKg': double.parse(weight.text),
-        },
-      });
+      final quote = tariff ??
+          DemoStore.quote(origin: origin, destination: dest, weightKg: kg);
+      final r = DemoStore.create({...request, 'fee': quote['fee']});
       await widget.onCreated();
       if (mounted) {
         setState(
           () => result =
-              'Guía ${r['code']} creada en modo presentación. Ya puedes rastrearla y avanzar sus estados.',
+              'Guía ${r['code']} creada en modo presentación. Costo de envío: Bs ${((r['fee'] as num?) ?? 0).toStringAsFixed(2)}.',
         );
       }
     } finally {
@@ -1261,7 +1303,7 @@ class _RegisterState extends State<Register> {
             ),
             const SizedBox(height: 14),
             const Text(
-              'Límite del piloto: hasta 30 kg de peso cobrable por bulto. La tarifa y el cobro se controlan en el servidor.',
+              'Piloto: hasta 30 kg por bulto. En esta página pública la tarifa usa la tabla vigente de demostración; la versión local la consulta en PostgreSQL.',
               style: TextStyle(color: muted, fontSize: 13),
             ),
           ],
