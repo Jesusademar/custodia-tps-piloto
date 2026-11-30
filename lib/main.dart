@@ -1,0 +1,1896 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+
+const navy = Color(0xFF0B1F3A);
+const blue = Color(0xFF123554);
+const aqua = Color(0xFF58D1C3);
+const yellow = Color(0xFFF5DD4B);
+const paper = Color(0xFFF6F3EA);
+const muted = Color(0xFF9EB3C7);
+
+void main() => runApp(const CustodiaApp());
+
+class CustodiaApp extends StatelessWidget {
+  const CustodiaApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Custodia TPS',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: navy,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: aqua,
+        brightness: Brightness.dark,
+      ),
+    ),
+    home: const Shell(),
+  );
+}
+
+class Api {
+  Api({String? url})
+    : url =
+          url ??
+          const String.fromEnvironment(
+            'API_URL',
+            defaultValue: 'http://localhost:8080/api',
+          );
+  final String url;
+  Future<Map<String, dynamic>> getDashboard() async {
+    final r = await http
+        .get(Uri.parse('$url/dashboard'))
+        .timeout(const Duration(seconds: 3));
+    if (r.statusCode != 200) throw Exception('No se pudo leer el panel');
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> track(String code) async {
+    final r = await http
+        .get(Uri.parse('$url/shipments/$code'))
+        .timeout(const Duration(seconds: 3));
+    if (r.statusCode != 200) throw Exception('Guía no encontrada');
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> create(Map<String, dynamic> body) async {
+    final r = await http
+        .post(
+          Uri.parse('$url/shipments'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 3));
+    if (r.statusCode != 201) {
+      throw Exception(
+        (jsonDecode(r.body) as Map)['error'] ??
+            'No fue posible registrar la guía',
+      );
+    }
+    return jsonDecode(r.body) as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> quote({
+    required String origin,
+    required String destination,
+    required double weightKg,
+  }) async {
+    final uri = Uri.parse('$url/quote').replace(
+      queryParameters: {
+        'origin': origin,
+        'destination': destination,
+        'weightKg': '$weightKg',
+      },
+    );
+    final r = await http.get(uri).timeout(const Duration(seconds: 3));
+    final body = jsonDecode(r.body) as Map<String, dynamic>;
+    if (r.statusCode != 200) {
+      throw Exception(body['error'] ?? 'No se pudo calcular la tarifa');
+    }
+    return body;
+  }
+}
+
+/// Datos locales para una demostración navegable aun cuando la API no esté
+/// iniciada. La API reemplaza estos datos automáticamente al conectarse.
+class DemoStore {
+  static int _next = 4;
+  static final List<Map<String, dynamic>> _shipments = [
+    {
+      'code': 'ENC000000001',
+      'route': 'La Paz → Cochabamba',
+      'status': 'EN_TRANSITO',
+      'balance': 0.0,
+      'events': [
+        {'type': 'RECIBIDA', 'at': '25 nov · 09:10', 'agency': 'La Paz'},
+        {'type': 'ASIGNADA', 'at': '25 nov · 09:35', 'agency': 'La Paz'},
+        {'type': 'EN_TRANSITO', 'at': '25 nov · 10:15', 'agency': 'La Paz'},
+      ],
+    },
+    {
+      'code': 'ENC000000002',
+      'route': 'Cochabamba → Santa Cruz',
+      'status': 'DISPONIBLE',
+      'balance': 0.0,
+      'events': [
+        {'type': 'RECIBIDA', 'at': '25 nov · 08:20', 'agency': 'Cochabamba'},
+        {'type': 'EN_TRANSITO', 'at': '25 nov · 08:50', 'agency': 'Cochabamba'},
+        {'type': 'DISPONIBLE', 'at': '25 nov · 12:05', 'agency': 'Santa Cruz'},
+      ],
+    },
+    {
+      'code': 'ENC000000003',
+      'route': 'Santa Cruz → La Paz',
+      'status': 'RECIBIDA',
+      'balance': 18.0,
+      'events': [
+        {'type': 'RECIBIDA', 'at': '25 nov · 11:48', 'agency': 'Santa Cruz'},
+      ],
+    },
+  ];
+
+  static Map<String, dynamic> get dashboard => {
+    'received': _shipments.where((s) => s['status'] == 'RECIBIDA').length,
+    'inTransit': _shipments.where((s) => s['status'] == 'EN_TRANSITO').length,
+    'available': _shipments.where((s) => s['status'] == 'DISPONIBLE').length,
+    'incidents': 1,
+    'delivered': 0,
+    'assigned': 0,
+    'activeTrips': 1,
+    'closedManifests': 1,
+    'openIncidents': 1,
+    'pendingBalances': 1,
+    'recent': _shipments.reversed
+        .take(4)
+        .map(
+          (s) => {
+            'code': s['code'],
+            'route': s['route'],
+            'status': s['status'],
+          },
+        )
+        .toList(),
+  };
+
+  static Map<String, dynamic>? track(String code) {
+    for (final shipment in _shipments) {
+      if (shipment['code'].toString().toUpperCase() == code.toUpperCase()) {
+        return shipment;
+      }
+    }
+    return null;
+  }
+
+  static Map<String, dynamic> create(Map<String, dynamic> request) {
+    final code = 'ENC${_next.toString().padLeft(9, '0')}';
+    _next++;
+    final shipment = <String, dynamic>{
+      'code': code,
+      'route': '${request['origin']} → ${request['destination']}',
+      'status': 'RECIBIDA',
+      'balance': 0.0,
+      'events': [
+        {'type': 'RECIBIDA', 'at': 'Ahora', 'agency': request['origin']},
+      ],
+    };
+    _shipments.add(shipment);
+    return {'code': code, 'fee': 0.0};
+  }
+
+  static Map<String, dynamic>? advance(String code) {
+    final shipment = track(code);
+    if (shipment == null) return null;
+    const next = {
+      'RECIBIDA': 'ASIGNADA',
+      'ASIGNADA': 'EN_TRANSITO',
+      'EN_TRANSITO': 'DISPONIBLE',
+      'DISPONIBLE': 'ENTREGADA',
+    };
+    final newStatus = next[shipment['status']];
+    if (newStatus == null) return shipment;
+    shipment['status'] = newStatus;
+    (shipment['events'] as List).add({
+      'type': newStatus,
+      'at': 'Ahora',
+      'agency': newStatus == 'DISPONIBLE' || newStatus == 'ENTREGADA'
+          ? shipment['route'].toString().split(' → ').last
+          : shipment['route'].toString().split(' → ').first,
+    });
+    return shipment;
+  }
+}
+
+class Shell extends StatefulWidget {
+  const Shell({super.key});
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
+  final api = Api();
+  int page = 0;
+  bool loading = true;
+  bool online = false;
+  String? notice;
+  String trackCode = 'ENC000000001';
+  Map<String, dynamic> data = DemoStore.dashboard;
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  Future<void> refresh() async {
+    setState(() {
+      loading = true;
+      notice = null;
+    });
+    try {
+      data = await api.getDashboard();
+      online = true;
+    } catch (_) {
+      online = false;
+      data = DemoStore.dashboard;
+      notice = 'Modo presentación activo: puedes crear guías, rastrearlas y avanzar su custodia localmente. Conecta PostgreSQL para datos reales.';
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screens = [
+      Dashboard(
+        data: data,
+        loading: loading,
+        online: online,
+        notice: notice,
+        onRefresh: refresh,
+        onNew: () => setState(() => page = 1),
+        onTrack: () => setState(() => page = 2),
+        onTrackCode: (code) => setState(() {
+          trackCode = code;
+          page = 2;
+        }),
+      ),
+      Register(api: api, onCreated: refresh),
+      Track(key: ValueKey(trackCode), api: api, initialCode: trackCode),
+      const Scope(),
+    ];
+    return Scaffold(
+      body: SafeArea(
+        child: Row(
+          children: [
+            Sidebar(selected: page, onTap: (v) => setState(() => page = v)),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                child: KeyedSubtree(key: ValueKey(page), child: screens[page]),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class Sidebar extends StatelessWidget {
+  const Sidebar({super.key, required this.selected, required this.onTap});
+  final int selected;
+  final ValueChanged<int> onTap;
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.of(context).size.width < 820;
+    final items = [
+      (Icons.space_dashboard_outlined, 'Panel'),
+      (Icons.add_box_outlined, 'Nueva guía'),
+      (Icons.travel_explore_outlined, 'Rastrear'),
+      (Icons.rule_outlined, 'Alcance'),
+    ];
+    return Container(
+      width: compact ? 72 : 230,
+      color: const Color(0xFF08182E),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 10 : 18,
+        vertical: 22,
+      ),
+      child: Column(
+        crossAxisAlignment: compact
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.inventory_2_outlined, color: yellow, size: 30),
+          if (!compact) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'CUSTODIA',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.2,
+              ),
+            ),
+            const Text(
+              'TPS PILOTO',
+              style: TextStyle(
+                color: aqua,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.2,
+              ),
+            ),
+          ],
+          const SizedBox(height: 38),
+          for (var i = 0; i < items.length; i++) ...[
+            _Nav(
+              icon: items[i].$1,
+              label: items[i].$2,
+              active: selected == i,
+              compact: compact,
+              onTap: () => onTap(i),
+            ),
+            const SizedBox(height: 8),
+          ],
+          const Spacer(),
+          if (!compact)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: blue,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'PILOTO ACADÉMICO',
+                    style: TextStyle(
+                      color: aqua,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  SizedBox(height: 7),
+                  Text(
+                    'La Paz\nCochabamba\nSanta Cruz',
+                    style: TextStyle(fontWeight: FontWeight.bold, height: 1.35),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Nav extends StatelessWidget {
+  const _Nav({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.compact,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String label;
+  final bool active, compact;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(12),
+    child: Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 13 : 14,
+        vertical: 13,
+      ),
+      decoration: BoxDecoration(
+        color: active ? blue : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: active ? yellow : muted),
+          if (!compact) ...[
+            const SizedBox(width: 12),
+            Text(
+              label,
+              style: TextStyle(
+                color: active ? Colors.white : muted,
+                fontWeight: active ? FontWeight.bold : FontWeight.w500,
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+class Frame extends StatelessWidget {
+  const Frame({
+    super.key,
+    required this.eyebrow,
+    required this.title,
+    required this.subtitle,
+    required this.child,
+    this.action,
+  });
+  final String eyebrow, title, subtitle;
+  final Widget child;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        box.maxWidth < 720 ? 24 : 52,
+        34,
+        box.maxWidth < 720 ? 24 : 52,
+        48,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1280),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    eyebrow.toUpperCase(),
+                    style: const TextStyle(
+                      color: aqua,
+                      fontSize: 12,
+                      letterSpacing: 1.1,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                ?action,
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: box.maxWidth < 720 ? 30 : 42,
+                height: 1.05,
+                fontWeight: FontWeight.w800,
+                color: paper,
+              ),
+            ),
+            const SizedBox(height: 13),
+            Text(
+              subtitle,
+              style: const TextStyle(fontSize: 17, height: 1.4, color: muted),
+            ),
+            const SizedBox(height: 20),
+            Container(width: 82, height: 4, color: yellow),
+            const SizedBox(height: 34),
+            child,
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class Dashboard extends StatelessWidget {
+  const Dashboard({
+    super.key,
+    required this.data,
+    required this.loading,
+    required this.online,
+    required this.notice,
+    required this.onRefresh,
+    required this.onNew,
+    required this.onTrack,
+    required this.onTrackCode,
+  });
+  final Map<String, dynamic> data;
+  final bool loading, online;
+  final String? notice;
+  final VoidCallback onRefresh, onNew, onTrack;
+  final ValueChanged<String> onTrackCode;
+  int c(String key) => (data[key] as num?)?.toInt() ?? 0;
+  @override
+  Widget build(BuildContext context) => Frame(
+    eyebrow: online ? 'Operación conectada' : 'Vista de demostración',
+    title: 'Control de custodia\nen una sola guía',
+    subtitle: 'Seguimiento operativo para el piloto de encomiendas interdepartamentales.',
+    action: IconButton(
+      onPressed: onRefresh,
+      icon: const Icon(Icons.refresh, color: aqua),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (notice != null) Notice(text: notice!, color: yellow),
+        if (loading)
+          const Padding(
+            padding: EdgeInsets.only(top: 14),
+            child: LinearProgressIndicator(color: aqua, backgroundColor: blue),
+          ),
+        const SizedBox(height: 18),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            FilledButton.icon(
+              onPressed: onNew,
+              icon: const Icon(Icons.add_circle_outline),
+              label: const Text('Nueva guía'),
+              style: FilledButton.styleFrom(
+                backgroundColor: yellow,
+                foregroundColor: navy,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 15,
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: onTrack,
+              icon: const Icon(Icons.travel_explore),
+              label: Text(online ? 'Rastrear guía' : 'Rastrear demo'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: aqua,
+                side: const BorderSide(color: aqua),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 15,
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: onRefresh,
+              icon: const Icon(Icons.sync),
+              label: const Text('Actualizar panel'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: paper,
+                side: const BorderSide(color: Color(0xFF36536E)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 15,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        Wrap(
+          spacing: 16,
+          runSpacing: 16,
+          children: [
+            Metric(
+              value: c('received'),
+              label: 'RECIBIDAS',
+              detail: 'Pendientes de despacho',
+              color: yellow,
+            ),
+            Metric(
+              value: c('inTransit'),
+              label: 'EN TRÁNSITO',
+              detail: 'Con manifiesto cerrado',
+              color: aqua,
+            ),
+            Metric(
+              value: c('available'),
+              label: 'DISPONIBLES',
+              detail: 'Listas para retirar',
+              color: const Color(0xFF8ED6F4),
+            ),
+            Metric(
+              value: c('incidents'),
+              label: 'INCIDENCIAS',
+              detail: 'Abiertas o en revisión',
+              color: const Color(0xFFF29279),
+            ),
+            Metric(
+              value: c('delivered'),
+              label: 'ENTREGADAS',
+              detail: 'Con constancia registrada',
+              color: const Color(0xFFB6B3F7),
+            ),
+            Metric(
+              value: c('assigned'),
+              label: 'ASIGNADAS',
+              detail: 'Preparadas para despacho',
+              color: const Color(0xFFF0A85A),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        const StatusStrip(),
+        const SizedBox(height: 18),
+        OperationPulse(data: data),
+        const SizedBox(height: 32),
+        LayoutBuilder(
+          builder: (context, b) {
+            final recent = (data['recent'] as List?)?.cast<Map>() ?? const [];
+            final left = Recent(recent: recent, onSelect: onTrackCode);
+            final right = Process(onNew: onNew);
+            return b.maxWidth < 830
+                ? Column(children: [left, const SizedBox(height: 18), right])
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 3, child: left),
+                      const SizedBox(width: 18),
+                      Expanded(flex: 2, child: right),
+                    ],
+                  );
+          },
+        ),
+      ],
+    ),
+  );
+}
+
+class OperationPulse extends StatelessWidget {
+  const OperationPulse({super.key, required this.data});
+  final Map<String, dynamic> data;
+  int c(String key) => (data[key] as num?)?.toInt() ?? 0;
+
+  @override
+  Widget build(BuildContext context) => Surface(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            Icon(Icons.radar_outlined, color: aqua),
+            SizedBox(width: 10),
+            Text(
+              'Pulso operativo',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+            ),
+            Spacer(),
+            Status(status: 'ACTUALIZADO'),
+          ],
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Indicadores calculados directamente desde la operación del TPS.',
+          style: TextStyle(color: muted, fontSize: 13),
+        ),
+        const SizedBox(height: 18),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            PulseStat(
+              icon: Icons.local_shipping_outlined,
+              value: c('activeTrips'),
+              label: 'Viajes activos',
+              color: aqua,
+            ),
+            PulseStat(
+              icon: Icons.assignment_turned_in_outlined,
+              value: c('closedManifests'),
+              label: 'Manifiestos cerrados',
+              color: const Color(0xFF8ED6F4),
+            ),
+            PulseStat(
+              icon: Icons.report_gmailerrorred_outlined,
+              value: c('openIncidents'),
+              label: 'Incidencias abiertas',
+              color: const Color(0xFFF29279),
+            ),
+            PulseStat(
+              icon: Icons.account_balance_wallet_outlined,
+              value: c('pendingBalances'),
+              label: 'Saldos por conciliar',
+              color: yellow,
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+class PulseStat extends StatelessWidget {
+  const PulseStat({
+    super.key,
+    required this.icon,
+    required this.value,
+    required this.label,
+    required this.color,
+  });
+  final IconData icon;
+  final int value;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 210,
+    padding: const EdgeInsets.all(15),
+    decoration: BoxDecoration(
+      color: navy,
+      borderRadius: BorderRadius.circular(13),
+      border: Border.all(color: color.withValues(alpha: .38)),
+    ),
+    child: Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: .14),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, color: color, size: 20),
+        ),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '$value',
+                style: TextStyle(
+                  color: color,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(label, style: const TextStyle(color: muted, fontSize: 11)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class StatusStrip extends StatelessWidget {
+  const StatusStrip({super.key});
+
+  @override
+  Widget build(BuildContext context) => Surface(
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final compact = box.maxWidth < 690;
+        final steps = const [
+          ('01', 'RECIBIDA', yellow),
+          ('02', 'ASIGNADA', aqua),
+          ('03', 'EN TRÁNSITO', Color(0xFF8ED6F4)),
+          ('04', 'DISPONIBLE', Color(0xFFB6B3F7)),
+          ('05', 'ENTREGADA', aqua),
+        ];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Cadena de custodia',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 5),
+            const Text(
+              'El estado visible resume el último evento. El historial conserva todo el recorrido.',
+              style: TextStyle(color: muted, fontSize: 13),
+            ),
+            const SizedBox(height: 20),
+            compact
+                ? Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final step in steps)
+                        _StateToken(
+                          number: step.$1,
+                          label: step.$2,
+                          color: step.$3,
+                        ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      for (var i = 0; i < steps.length; i++) ...[
+                        Expanded(
+                          child: _StateToken(
+                            number: steps[i].$1,
+                            label: steps[i].$2,
+                            color: steps[i].$3,
+                          ),
+                        ),
+                        if (i < steps.length - 1)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 7),
+                            child: Icon(
+                              Icons.chevron_right,
+                              color: aqua,
+                              size: 19,
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+class _StateToken extends StatelessWidget {
+  const _StateToken({
+    required this.number,
+    required this.label,
+    required this.color,
+  });
+  final String number;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    decoration: BoxDecoration(
+      color: navy,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: color.withValues(alpha: .55)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          number,
+          style: TextStyle(
+            color: color,
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+        ),
+      ],
+    ),
+  );
+}
+
+class Metric extends StatelessWidget {
+  const Metric({
+    super.key,
+    required this.value,
+    required this.label,
+    required this.detail,
+    required this.color,
+  });
+  final int value;
+  final String label, detail;
+  final Color color;
+  @override
+  Widget build(BuildContext c) => Container(
+    width: 230,
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(
+      color: blue,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: color.withValues(alpha: .42)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '$value',
+          style: TextStyle(
+            color: color,
+            fontSize: 42,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            letterSpacing: 1,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 7),
+        Text(detail, style: const TextStyle(color: muted, fontSize: 13)),
+      ],
+    ),
+  );
+}
+
+class Recent extends StatelessWidget {
+  const Recent({super.key, required this.recent, required this.onSelect});
+  final List<Map> recent;
+  final ValueChanged<String> onSelect;
+  @override
+  Widget build(BuildContext c) => Surface(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Guías recientes',
+          style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Estado actualizado desde los eventos de custodia.',
+          style: TextStyle(color: muted),
+        ),
+        const SizedBox(height: 18),
+        const Divider(color: Color(0xFF36536E)),
+        for (final s in recent)
+          InkWell(
+            onTap: () => onSelect('${s['code']}'),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.local_shipping_outlined, color: aqua),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${s['code']}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        Text(
+                          '${s['route']}',
+                          style: const TextStyle(color: muted, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Status(status: '${s['status'] ?? 'RECIBIDA'}'),
+                  const SizedBox(width: 8),
+                  const Icon(Icons.chevron_right, color: muted),
+                ],
+              ),
+            ),
+          ),
+        const SizedBox(height: 8),
+        const Text(
+          'Selecciona una guía para abrir su ficha completa.',
+          style: TextStyle(color: muted, fontSize: 12),
+        ),
+      ],
+    ),
+  );
+}
+
+class Process extends StatelessWidget {
+  const Process({super.key, required this.onNew});
+  final VoidCallback onNew;
+  @override
+  Widget build(BuildContext c) => Surface(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Recorrido del TPS',
+          style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 18),
+        for (final e in const [
+          ('01', 'Recepción y tarifa'),
+          ('02', 'Cobro'),
+          ('03', 'Despacho y arribo'),
+          ('04', 'Entrega'),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Row(
+              children: [
+                Text(
+                  e.$1,
+                  style: const TextStyle(
+                    color: aqua,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Text(e.$2, style: const TextStyle(fontWeight: FontWeight.w600)),
+              ],
+            ),
+          ),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: onNew,
+          icon: const Icon(Icons.add),
+          label: const Text('Registrar guía'),
+          style: FilledButton.styleFrom(
+            backgroundColor: yellow,
+            foregroundColor: navy,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class Register extends StatefulWidget {
+  const Register({super.key, required this.api, required this.onCreated});
+  final Api api;
+  final Future<void> Function() onCreated;
+  @override
+  State<Register> createState() => _RegisterState();
+}
+
+class _RegisterState extends State<Register> {
+  final form = GlobalKey<FormState>();
+  final sender = TextEditingController(text: 'Remitente demostración'),
+      sdoc = TextEditingController(text: 'DEMO-001'),
+      recipient = TextEditingController(text: 'Destinatario demostración'),
+      rdoc = TextEditingController(text: 'DEMO-002'),
+      desc = TextEditingController(text: 'Paquete de demostración'),
+      weight = TextEditingController(text: '8.5');
+  String origin = 'La Paz', dest = 'Cochabamba';
+  bool sending = false;
+  bool quoting = false;
+  String? result;
+  String? quoteError;
+  Map<String, dynamic>? tariff;
+  @override
+  void dispose() {
+    for (final x in [sender, sdoc, recipient, rdoc, desc, weight]) {
+      x.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> calculateQuote() async {
+    final kg = double.tryParse(weight.text.replaceAll(',', '.'));
+    if (kg == null || kg <= 0 || kg > 30 || origin == dest) {
+      setState(() {
+        tariff = null;
+        quoteError =
+            'Elige una ruta distinta e ingresa un peso entre 0.1 y 30 kg.';
+      });
+      return;
+    }
+    setState(() {
+      quoting = true;
+      quoteError = null;
+    });
+    try {
+      final quote = await widget.api.quote(
+        origin: origin,
+        destination: dest,
+        weightKg: kg,
+      );
+      if (mounted) setState(() => tariff = quote);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          tariff = null;
+          quoteError = 'No fue posible calcular la tarifa: $e';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => quoting = false);
+    }
+  }
+
+  Future<void> submit() async {
+    if (!form.currentState!.validate()) {
+      return;
+    }
+    setState(() => sending = true);
+    try {
+      final r = await widget.api.create({
+        'origin': origin,
+        'destination': dest,
+        'sender': {'name': sender.text, 'document': sdoc.text},
+        'recipient': {'name': recipient.text, 'document': rdoc.text},
+        'package': {
+          'description': desc.text,
+          'weightKg': double.parse(weight.text),
+        },
+      });
+      await widget.onCreated();
+      if (mounted) {
+        setState(
+          () => result =
+              'Guía ${r['code']} creada con estado RECIBIDA. Costo de envío calculado: Bs ${((r['fee'] as num?) ?? 0).toStringAsFixed(2)}.',
+        );
+      }
+    } catch (_) {
+      final r = DemoStore.create({
+        'origin': origin,
+        'destination': dest,
+        'sender': {'name': sender.text, 'document': sdoc.text},
+        'recipient': {'name': recipient.text, 'document': rdoc.text},
+        'package': {
+          'description': desc.text,
+          'weightKg': double.parse(weight.text),
+        },
+      });
+      await widget.onCreated();
+      if (mounted) {
+        setState(
+          () => result =
+              'Guía ${r['code']} creada en modo presentación. Ya puedes rastrearla y avanzar sus estados.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) => Frame(
+    eyebrow: 'Recepción',
+    title: 'Registrar una nueva guía',
+    subtitle:
+        'La API crea la guía, el bulto y el primer evento en una transacción.',
+    child: Surface(
+      child: Form(
+        key: form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Section(n: '01', t: 'Partes y ruta'),
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (c, b) => Wrap(
+                spacing: 14,
+                runSpacing: 14,
+                children: [
+                  Input(
+                    controller: sender,
+                    label: 'Nombre del remitente',
+                    width: b.maxWidth > 800 ? 300 : b.maxWidth,
+                  ),
+                  Input(
+                    controller: sdoc,
+                    label: 'Documento del remitente',
+                    width: b.maxWidth > 800 ? 220 : b.maxWidth,
+                  ),
+                  Input(
+                    controller: recipient,
+                    label: 'Nombre del destinatario',
+                    width: b.maxWidth > 800 ? 300 : b.maxWidth,
+                  ),
+                  Input(
+                    controller: rdoc,
+                    label: 'Documento del destinatario',
+                    width: b.maxWidth > 800 ? 220 : b.maxWidth,
+                  ),
+                  Route(
+                    label: 'Origen',
+                    value: origin,
+                    onChanged: (v) => setState(() {
+                      origin = v!;
+                      tariff = null;
+                    }),
+                    width: 220,
+                  ),
+                  Route(
+                    label: 'Destino',
+                    value: dest,
+                    onChanged: (v) => setState(() {
+                      dest = v!;
+                      tariff = null;
+                    }),
+                    width: 220,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 30),
+            const Section(n: '02', t: 'Bulto y confirmación'),
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (c, b) => Wrap(
+                spacing: 14,
+                runSpacing: 14,
+                children: [
+                  Input(
+                    controller: desc,
+                    label: 'Descripción del bulto',
+                    width: b.maxWidth > 800 ? 440 : b.maxWidth,
+                  ),
+                  Input(
+                    controller: weight,
+                    label: 'Peso cobrable (kg)',
+                    width: 210,
+                    keyboard: TextInputType.number,
+                    onChanged: (_) => setState(() => tariff = null),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 30),
+            const Section(n: '03', t: 'Tarifa vigente y costo de envío'),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 14,
+              runSpacing: 14,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: quoting ? null : calculateQuote,
+                  icon: const Icon(Icons.calculate_outlined),
+                  label: Text(quoting ? 'Calculando…' : 'Calcular tarifa'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: aqua,
+                    side: const BorderSide(color: aqua),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 17,
+                    ),
+                  ),
+                ),
+                if (tariff != null) TariffQuote(data: tariff!),
+              ],
+            ),
+            if (quoteError != null) ...[
+              const SizedBox(height: 12),
+              Notice(text: quoteError!, color: const Color(0xFFF29279)),
+            ],
+            const SizedBox(height: 24),
+            if (result != null)
+              Notice(
+                text: result!,
+                color: result!.startsWith('Guía')
+                    ? aqua
+                    : const Color(0xFFF29279),
+              ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: sending ? null : submit,
+              icon: const Icon(Icons.check_circle_outline),
+              label: Text(sending ? 'Registrando…' : 'Confirmar guía'),
+              style: FilledButton.styleFrom(
+                backgroundColor: yellow,
+                foregroundColor: navy,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 22,
+                  vertical: 17,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Límite del piloto: hasta 30 kg de peso cobrable por bulto. La tarifa y el cobro se controlan en el servidor.',
+              style: TextStyle(color: muted, fontSize: 13),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class TariffQuote extends StatelessWidget {
+  const TariffQuote({super.key, required this.data});
+  final Map<String, dynamic> data;
+  double n(String key) => (data[key] as num?)?.toDouble() ?? 0;
+  String money(String key) => 'Bs ${n(key).toStringAsFixed(2)}';
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 520,
+    padding: const EdgeInsets.all(18),
+    decoration: BoxDecoration(
+      color: navy,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: aqua.withValues(alpha: .55)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            Icon(Icons.verified_outlined, color: aqua),
+            SizedBox(width: 9),
+            Text(
+              'Tarifa vigente asignada',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Text('${data['route']}', style: const TextStyle(color: muted)),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 18,
+          runSpacing: 8,
+          children: [
+            Text(
+              'Base: ${money('baseAmount')}',
+              style: const TextStyle(color: muted),
+            ),
+            Text(
+              'Incluye: ${n('includedKg')} kg',
+              style: const TextStyle(color: muted),
+            ),
+            Text(
+              'Adicional: ${money('additionalKgAmount')}/kg',
+              style: const TextStyle(color: muted),
+            ),
+          ],
+        ),
+        if (n('extraKg') > 0) ...[
+          const SizedBox(height: 7),
+          Text(
+            'Peso adicional: ${n('extraKg').toStringAsFixed(2)} kg',
+            style: const TextStyle(color: yellow, fontWeight: FontWeight.w600),
+          ),
+        ],
+        const SizedBox(height: 14),
+        Text(
+          'Costo estimado  ${money('fee')}',
+          style: const TextStyle(
+            color: yellow,
+            fontSize: 21,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class Track extends StatefulWidget {
+  const Track({super.key, required this.api, required this.initialCode});
+  final Api api;
+  final String initialCode;
+  @override
+  State<Track> createState() => _TrackState();
+}
+
+class _TrackState extends State<Track> {
+  late final TextEditingController code;
+  Map<String, dynamic>? shipment;
+  String? error;
+  String? hint;
+  bool demoMode = false;
+  bool loading = false;
+  @override
+  void initState() {
+    super.initState();
+    code = TextEditingController(text: widget.initialCode);
+    WidgetsBinding.instance.addPostFrameCallback((_) => find());
+  }
+
+  @override
+  void dispose() {
+    code.dispose();
+    super.dispose();
+  }
+
+  Future<void> find() async {
+    setState(() {
+      loading = true;
+      error = null;
+      hint = null;
+      shipment = null;
+      demoMode = false;
+    });
+    try {
+      shipment = await widget.api.track(code.text.trim());
+    } catch (_) {
+      final local = DemoStore.track(code.text.trim());
+      if (local == null) {
+        error = 'No encontramos esa guía en la demostración. Prueba ENC000000001, ENC000000002 o ENC000000003.';
+      } else {
+        shipment = local;
+        demoMode = true;
+        hint = 'Vista de presentación local. Usa “Avanzar custodia” para simular el siguiente hito.';
+      }
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  void advance() {
+    final current = shipment;
+    if (current == null) return;
+    setState(() {
+      shipment = DemoStore.advance('${current['code']}');
+      hint = shipment?['status'] == 'ENTREGADA'
+          ? 'Entrega simulada completada. La guía conserva todo su historial de custodia.'
+          : 'Estado actualizado en la demostración. El panel también reflejará el cambio al actualizarse.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext c) => Frame(
+    eyebrow: 'Seguimiento autorizado',
+    title: 'Rastrear una encomienda',
+    subtitle:
+        'Consulta el estado actual y el historial de custodia de una guía.',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Surface(
+          child: LayoutBuilder(
+            builder: (c, b) => Wrap(
+              spacing: 14,
+              runSpacing: 14,
+              crossAxisAlignment: WrapCrossAlignment.end,
+              children: [
+                Input(
+                  controller: code,
+                  label: 'Código de guía',
+                  width: b.maxWidth > 580 ? 340 : b.maxWidth,
+                ),
+                FilledButton.icon(
+                  onPressed: loading ? null : find,
+                  icon: const Icon(Icons.search),
+                  label: Text(loading ? 'Consultando…' : 'Consultar'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: aqua,
+                    foregroundColor: navy,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 17,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        if (error != null) Notice(text: error!, color: const Color(0xFFF29279)),
+        if (hint != null) ...[
+          Notice(text: hint!, color: aqua),
+          const SizedBox(height: 16),
+        ],
+        if (shipment != null)
+          TrackResult(
+            data: shipment!,
+            showAdvance: demoMode,
+            onAdvance: advance,
+          ),
+      ],
+    ),
+  );
+}
+
+class TrackResult extends StatelessWidget {
+  const TrackResult({
+    super.key,
+    required this.data,
+    required this.showAdvance,
+    required this.onAdvance,
+  });
+  final Map<String, dynamic> data;
+  final bool showAdvance;
+  final VoidCallback onAdvance;
+  String value(Object? item) => item == null || '$item'.isEmpty ? '—' : '$item';
+  String money(Object? item) {
+    final amount = item is num ? item.toDouble() : double.tryParse('$item');
+    return amount == null ? '—' : 'Bs ${amount.toStringAsFixed(2)}';
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final events = (data['events'] as List?)?.cast<Map>() ?? const [];
+    return Surface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${data['code'] ?? ''}',
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      '${data['route'] ?? ''}',
+                      style: const TextStyle(color: muted),
+                    ),
+                  ],
+                ),
+              ),
+              Status(status: '${data['status'] ?? ''}'),
+            ],
+          ),
+          const SizedBox(height: 22),
+          const Text(
+            'Ficha completa del envío',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              DetailItem(
+                icon: Icons.person_outline,
+                label: 'Remitente',
+                value: value(data['senderName']),
+                color: aqua,
+              ),
+              DetailItem(
+                icon: Icons.person_pin_circle_outlined,
+                label: 'Destinatario',
+                value: value(data['recipientName']),
+                color: const Color(0xFF8ED6F4),
+              ),
+              DetailItem(
+                icon: Icons.inventory_2_outlined,
+                label: 'Bulto',
+                value: value(data['packageDescription']),
+                color: yellow,
+              ),
+              DetailItem(
+                icon: Icons.scale_outlined,
+                label: 'Peso cobrable',
+                value: '${value(data['weightKg'])} kg',
+                color: const Color(0xFFB6B3F7),
+              ),
+              DetailItem(
+                icon: Icons.receipt_long_outlined,
+                label: 'Costo de envío',
+                value: money(data['fee']),
+                color: yellow,
+              ),
+              DetailItem(
+                icon: Icons.account_balance_wallet_outlined,
+                label: 'Saldo actual',
+                value: money(data['balance']),
+                color: (data['balance'] is num && (data['balance'] as num) > 0)
+                    ? const Color(0xFFF29279)
+                    : aqua,
+              ),
+              DetailItem(
+                icon: Icons.payments_outlined,
+                label: 'Modalidad de cobro',
+                value: value(data['paymentMode']).replaceAll('_', ' '),
+                color: const Color(0xFFF0A85A),
+              ),
+              DetailItem(
+                icon: Icons.schedule_outlined,
+                label: 'Registro',
+                value: value(data['createdAt']),
+                color: muted,
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          const Divider(color: Color(0xFF36536E)),
+          const SizedBox(height: 12),
+          const Text(
+            'Historial de custodia',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          for (final e in events)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.circle, size: 11, color: aqua),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      '${e['type'] ?? 'EVENTO'}\n${e['at'] ?? ''} · ${e['agency'] ?? ''}',
+                      style: const TextStyle(height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (showAdvance && data['status'] != 'ENTREGADA') ...[
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: onAdvance,
+              icon: const Icon(Icons.double_arrow),
+              label: const Text('Avanzar custodia'),
+              style: FilledButton.styleFrom(
+                backgroundColor: yellow,
+                foregroundColor: navy,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 15,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class DetailItem extends StatelessWidget {
+  const DetailItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+  final IconData icon;
+  final String label, value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 245,
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: navy,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: color.withValues(alpha: .3)),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: color, size: 19),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(color: muted, fontSize: 11)),
+              const SizedBox(height: 4),
+              Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class Scope extends StatelessWidget {
+  const Scope({super.key});
+  @override
+  Widget build(BuildContext c) => Frame(
+    eyebrow: 'Alcance y límites',
+    title: 'Un piloto controlado',
+    subtitle: 'El sistema diseña trazabilidad para el servicio terrestre entre agencias piloto. No representa una operación en producción.',
+    child: Wrap(
+      spacing: 18,
+      runSpacing: 18,
+      children: const [
+        ScopeBlock(
+          title: 'Incluye',
+          color: aqua,
+          items: [
+            'Recepción y tarifa',
+            'Cobro interno y saldo',
+            'Manifiestos, despacho y arribo',
+            'Entrega, incidencias y reportes',
+          ],
+        ),
+        ScopeBlock(
+          title: 'Excluye',
+          color: yellow,
+          items: [
+            'Traslado internacional y cadena de frío',
+            'Mercancías peligrosas y seguros automáticos',
+            'Distribución domiciliaria, GPS, banco y factura fiscal',
+            'Transbordos parciales y cobro por cuenta del remitente',
+          ],
+        ),
+        ScopeBlock(
+          title: 'Validar en piloto',
+          color: Color(0xFFF29279),
+          items: [
+            'Tiempos de atención',
+            'Diferencias de custodia',
+            'Recuperación de respaldos',
+            'Aceptación de usuarios',
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+class ScopeBlock extends StatelessWidget {
+  const ScopeBlock({
+    super.key,
+    required this.title,
+    required this.color,
+    required this.items,
+  });
+  final String title;
+  final Color color;
+  final List<String> items;
+  @override
+  Widget build(BuildContext c) => Container(
+    width: 340,
+    padding: const EdgeInsets.all(22),
+    decoration: BoxDecoration(
+      color: blue,
+      borderRadius: BorderRadius.circular(16),
+      border: Border(top: BorderSide(color: color, width: 4)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 21,
+            fontWeight: FontWeight.bold,
+            color: color,
+          ),
+        ),
+        const SizedBox(height: 16),
+        for (final s in items)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 11),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('•', style: TextStyle(color: color)),
+                const SizedBox(width: 8),
+                Expanded(child: Text(s, style: const TextStyle(height: 1.3))),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class Surface extends StatelessWidget {
+  const Surface({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext c) => Container(
+    padding: const EdgeInsets.all(24),
+    decoration: BoxDecoration(
+      color: blue,
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: const Color(0xFF36536E)),
+    ),
+    child: child,
+  );
+}
+
+class Notice extends StatelessWidget {
+  const Notice({super.key, required this.text, required this.color});
+  final String text;
+  final Color color;
+  @override
+  Widget build(BuildContext c) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(15),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: .12),
+      border: Border(left: BorderSide(color: color, width: 4)),
+    ),
+    child: Text(
+      text,
+      style: TextStyle(color: color, height: 1.35, fontWeight: FontWeight.w600),
+    ),
+  );
+}
+
+class Status extends StatelessWidget {
+  const Status({super.key, required this.status});
+  final String status;
+  @override
+  Widget build(BuildContext c) {
+    final col = status == 'ENTREGADA'
+        ? aqua
+        : status == 'PENDIENTE_CONCILIACION'
+        ? const Color(0xFFF29279)
+        : yellow;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: col.withValues(alpha: .14),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: col.withValues(alpha: .65)),
+      ),
+      child: Text(
+        status.replaceAll('_', ' '),
+        style: TextStyle(color: col, fontWeight: FontWeight.bold, fontSize: 11),
+      ),
+    );
+  }
+}
+
+class Section extends StatelessWidget {
+  const Section({super.key, required this.n, required this.t});
+  final String n, t;
+  @override
+  Widget build(BuildContext c) => Row(
+    children: [
+      Text(
+        n,
+        style: const TextStyle(color: aqua, fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(width: 12),
+      Text(
+        t,
+        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+      ),
+    ],
+  );
+}
+
+class Input extends StatelessWidget {
+  const Input({
+    super.key,
+    required this.controller,
+    required this.label,
+    required this.width,
+    this.keyboard,
+    this.onChanged,
+  });
+  final TextEditingController controller;
+  final String label;
+  final double width;
+  final TextInputType? keyboard;
+  final ValueChanged<String>? onChanged;
+  @override
+  Widget build(BuildContext c) => SizedBox(
+    width: width,
+    child: TextFormField(
+      controller: controller,
+      keyboardType: keyboard,
+      onChanged: onChanged,
+      validator: (v) =>
+          v == null || v.trim().isEmpty ? 'Campo obligatorio' : null,
+      decoration: InputDecoration(
+        labelText: label,
+        filled: true,
+        fillColor: navy,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Color(0xFF36536E)),
+        ),
+      ),
+    ),
+  );
+}
+
+class Route extends StatelessWidget {
+  const Route({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    required this.width,
+  });
+  final String label, value;
+  final ValueChanged<String?> onChanged;
+  final double width;
+  @override
+  Widget build(BuildContext c) => SizedBox(
+    width: width,
+    child: DropdownButtonFormField<String>(
+      initialValue: value,
+      onChanged: onChanged,
+      decoration: InputDecoration(
+        labelText: label,
+        filled: true,
+        fillColor: navy,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      items: const [
+        'La Paz',
+        'Cochabamba',
+        'Santa Cruz',
+      ].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+    ),
+  );
+}
