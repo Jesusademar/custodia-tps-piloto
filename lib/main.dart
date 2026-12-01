@@ -168,6 +168,40 @@ class DemoStore {
     return null;
   }
 
+  static List<Map<String, dynamic>> get shipments =>
+      List<Map<String, dynamic>>.unmodifiable(_shipments);
+
+  static Map<String, dynamic>? setStatus(
+    String code,
+    String status, {
+    String? agency,
+    String? note,
+  }) {
+    final shipment = track(code);
+    if (shipment == null) return null;
+    shipment['status'] = status;
+    (shipment['events'] as List).add({
+      'type': status,
+      'at': 'Ahora',
+      'agency': agency ?? shipment['route'].toString().split(' → ').last,
+      'note': ?note,
+    });
+    return shipment;
+  }
+
+  static Map<String, dynamic>? collect(String code) {
+    final shipment = track(code);
+    if (shipment == null) return null;
+    shipment['balance'] = 0.0;
+    shipment['paymentMode'] = 'EFECTIVO';
+    (shipment['events'] as List).add({
+      'type': 'COBRO_REGISTRADO',
+      'at': 'Ahora',
+      'agency': shipment['route'].toString().split(' → ').first,
+    });
+    return shipment;
+  }
+
   /// Misma regla tarifaria vigente sembrada para el piloto: Bs 20 hasta
   /// 5 kg y Bs 2 por cada kg adicional. Así la demo pública no inventa un
   /// precio distinto al de la API local.
@@ -291,6 +325,9 @@ class _ShellState extends State<Shell> {
       ),
       Register(api: api, onCreated: refresh),
       Track(key: ValueKey(trackCode), api: api, initialCode: trackCode),
+      Operations(onChanged: refresh),
+      const Management(),
+      const Access(),
       const Scope(),
     ];
     return Scaffold(
@@ -322,6 +359,9 @@ class Sidebar extends StatelessWidget {
       (Icons.space_dashboard_outlined, 'Panel'),
       (Icons.add_box_outlined, 'Nueva guía'),
       (Icons.travel_explore_outlined, 'Rastrear'),
+      (Icons.local_shipping_outlined, 'Operación'),
+      (Icons.tune_outlined, 'Gestión'),
+      (Icons.lock_open_outlined, 'Acceso'),
       (Icons.rule_outlined, 'Alcance'),
     ];
     return Container(
@@ -453,10 +493,12 @@ class Frame extends StatelessWidget {
     required this.subtitle,
     required this.child,
     this.action,
+    this.caseId,
   });
   final String eyebrow, title, subtitle;
   final Widget child;
   final Widget? action;
+  final String? caseId;
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) => SingleChildScrollView(
@@ -484,6 +526,8 @@ class Frame extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (caseId != null) CaseWatermark(label: caseId!),
+                if (caseId != null && action != null) const SizedBox(width: 8),
                 ?action,
               ],
             ),
@@ -536,6 +580,7 @@ class Dashboard extends StatelessWidget {
     eyebrow: online ? 'Operación conectada' : 'Vista de demostración',
     title: 'Control de custodia\nen una sola guía',
     subtitle: 'Seguimiento operativo para el piloto de encomiendas interdepartamentales.',
+    caseId: 'CU-10 · Reporte operativo',
     action: IconButton(
       onPressed: onRefresh,
       icon: const Icon(Icons.refresh, color: aqua),
@@ -1108,7 +1153,8 @@ class _RegisterState extends State<Register> {
       if (mounted) {
         setState(() {
           tariff = null;
-          quoteError = 'No fue posible calcular la tarifa. Verifica la API local.';
+          quoteError =
+              'No fue posible calcular la tarifa. Verifica la API local.';
         });
       }
     } finally {
@@ -1132,7 +1178,8 @@ class _RegisterState extends State<Register> {
     };
     try {
       if (widget.api.isPublicDemo) {
-        final quote = tariff ??
+        final quote =
+            tariff ??
             DemoStore.quote(origin: origin, destination: dest, weightKg: kg);
         final r = DemoStore.create({...request, 'fee': quote['fee']});
         await widget.onCreated();
@@ -1153,7 +1200,8 @@ class _RegisterState extends State<Register> {
         );
       }
     } catch (_) {
-      final quote = tariff ??
+      final quote =
+          tariff ??
           DemoStore.quote(origin: origin, destination: dest, weightKg: kg);
       final r = DemoStore.create({...request, 'fee': quote['fee']});
       await widget.onCreated();
@@ -1174,6 +1222,7 @@ class _RegisterState extends State<Register> {
     title: 'Registrar una nueva guía',
     subtitle:
         'La API crea la guía, el bulto y el primer evento en una transacción.',
+    caseId: 'CU-01 + CU-02',
     child: Surface(
       child: Form(
         key: form,
@@ -1451,6 +1500,7 @@ class _TrackState extends State<Track> {
     title: 'Rastrear una encomienda',
     subtitle:
         'Consulta el estado actual y el historial de custodia de una guía.',
+    caseId: 'CU-06 · Consultar guía',
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1696,6 +1746,567 @@ class DetailItem extends StatelessWidget {
   );
 }
 
+class Operations extends StatefulWidget {
+  const Operations({super.key, required this.onChanged});
+  final Future<void> Function() onChanged;
+
+  @override
+  State<Operations> createState() => _OperationsState();
+}
+
+class _OperationsState extends State<Operations> {
+  String active = 'CU-03';
+  String code = 'ENC000000003';
+  String? feedback;
+  bool difference = false;
+
+  Map<String, dynamic>? get shipment => DemoStore.track(code);
+  String get route => '${shipment?['route'] ?? 'Guía no encontrada'}';
+
+  Future<void> refresh(String message) async {
+    await widget.onChanged();
+    if (mounted) setState(() => feedback = message);
+  }
+
+  Future<void> run() async {
+    final item = shipment;
+    if (item == null) return;
+    if (active == 'CU-03') {
+      final balance = (item['balance'] as num?)?.toDouble() ?? 0;
+      if (balance <= 0) {
+        setState(
+          () => feedback = 'Esta guía no tiene saldo pendiente de cobro.',
+        );
+        return;
+      }
+      DemoStore.collect(code);
+      await refresh(
+        'Cobro en efectivo registrado y comprobante emitido para $code.',
+      );
+    } else if (active == 'CU-04') {
+      if (item['status'] != 'RECIBIDA') {
+        setState(() => feedback = 'Solo se pueden despachar guías RECIBIDAS.');
+        return;
+      }
+      DemoStore.setStatus(code, 'ASIGNADA', agency: route.split(' → ').first);
+      DemoStore.setStatus(
+        code,
+        'EN_TRANSITO',
+        agency: route.split(' → ').first,
+      );
+      await refresh('Manifiesto M-2026-001 cerrado: $code quedó EN TRÁNSITO.');
+    } else if (active == 'CU-05') {
+      if (item['status'] != 'EN_TRANSITO') {
+        setState(() => feedback = 'El arribo exige una guía EN TRÁNSITO.');
+        return;
+      }
+      if (difference) {
+        DemoStore.setStatus(code, 'EN_REVISION', note: 'Diferencia de arribo');
+        await refresh(
+          'Se abrió una incidencia por diferencia; la guía quedó EN REVISIÓN.',
+        );
+      } else {
+        DemoStore.setStatus(code, 'DISPONIBLE');
+        await refresh('Arribo conciliado: $code está DISPONIBLE para entrega.');
+      }
+    } else if (active == 'CU-07') {
+      if (item['status'] != 'DISPONIBLE') {
+        setState(
+          () => feedback = 'La entrega exige una guía DISPONIBLE en destino.',
+        );
+        return;
+      }
+      if (((item['balance'] as num?)?.toDouble() ?? 0) > 0) {
+        setState(
+          () => feedback =
+              'Hay saldo pendiente. Registra el cobro antes de entregar.',
+        );
+        return;
+      }
+      DemoStore.setStatus(code, 'ENTREGADA');
+      await refresh('Entrega confirmada y constancia emitida para $code.');
+    } else if (active == 'CU-08') {
+      DemoStore.setStatus(code, 'EN_REVISION', note: 'Incidencia registrada');
+      await refresh(
+        'Incidencia registrada: expediente en revisión y custodia bloqueada.',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    const cases = [
+      ('CU-03', 'Registrar cobro', Icons.payments_outlined),
+      ('CU-04', 'Despachar manifiesto', Icons.local_shipping_outlined),
+      ('CU-05', 'Verificar arribo', Icons.fact_check_outlined),
+      ('CU-07', 'Confirmar entrega', Icons.assignment_turned_in_outlined),
+      ('CU-08', 'Gestionar incidencia', Icons.report_gmailerrorred_outlined),
+    ];
+    final copy = switch (active) {
+      'CU-03' => (
+        'Caja y saldo',
+        'Consulta la guía, verifica el monto y registra el cobro sin duplicarlo.',
+      ),
+      'CU-04' => (
+        'Manifiesto de salida',
+        'Selecciona una guía recibida, asígnala y registra su salida de viaje.',
+      ),
+      'CU-05' => (
+        'Arribo y conciliación',
+        'Cuenta bultos, registra diferencias y confirma la conciliación en destino.',
+      ),
+      'CU-07' => (
+        'Entrega con constancia',
+        'Acredita al receptor, valida el saldo y confirma la entrega.',
+      ),
+      _ => (
+        'Incidencias de custodia',
+        'Registra evidencia, bloquea la operación si procede y deja el expediente trazable.',
+      ),
+    };
+    return Frame(
+      eyebrow: 'Operación de agencias',
+      title: copy.$1,
+      subtitle: copy.$2,
+      caseId: '$active · ${cases.firstWhere((e) => e.$1 == active).$2}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 9,
+            runSpacing: 9,
+            children: [
+              for (final item in cases)
+                ChoiceChip(
+                  label: Text('${item.$1}  ${item.$2}'),
+                  selected: active == item.$1,
+                  onSelected: (_) => setState(() {
+                    active = item.$1;
+                    feedback = null;
+                    difference = false;
+                  }),
+                  avatar: Icon(
+                    item.$3,
+                    size: 17,
+                    color: active == item.$1 ? navy : aqua,
+                  ),
+                  selectedColor: yellow,
+                  labelStyle: TextStyle(
+                    color: active == item.$1 ? navy : paper,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Surface(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Section(n: 'OPERACIÓN', t: 'Guía y validaciones'),
+                const SizedBox(height: 16),
+                SelectGuide(
+                  value: code,
+                  onChanged: (v) => setState(() {
+                    code = v!;
+                    feedback = null;
+                  }),
+                ),
+                const SizedBox(height: 14),
+                _ShipmentSummary(item: shipment),
+                if (active == 'CU-05') ...[
+                  const SizedBox(height: 12),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Registrar diferencia de arribo'),
+                    subtitle: const Text(
+                      'Activa la incidencia en vez de confirmar disponibilidad.',
+                      style: TextStyle(color: muted),
+                    ),
+                    value: difference,
+                    onChanged: (v) => setState(() => difference = v),
+                    activeTrackColor: const Color(0xFFF29279),
+                  ),
+                ],
+                if (active == 'CU-08') ...[
+                  const SizedBox(height: 12),
+                  const DemoField(
+                    label: 'Hecho y evidencia',
+                    width: 520,
+                    value: 'Diferencia detectada durante la verificación.',
+                  ),
+                ],
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  onPressed: run,
+                  icon: Icon(
+                    active == 'CU-08'
+                        ? Icons.report_outlined
+                        : Icons.check_circle_outline,
+                  ),
+                  label: Text(switch (active) {
+                    'CU-03' => 'Registrar cobro',
+                    'CU-04' => 'Cerrar manifiesto y despachar',
+                    'CU-05' =>
+                      difference
+                          ? 'Abrir incidencia de arribo'
+                          : 'Confirmar conciliación',
+                    'CU-07' => 'Confirmar entrega y emitir constancia',
+                    _ => 'Registrar incidencia',
+                  }),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: yellow,
+                    foregroundColor: navy,
+                  ),
+                ),
+                if (feedback != null) ...[
+                  const SizedBox(height: 16),
+                  Notice(
+                    text: feedback!,
+                    color:
+                        feedback!.contains('exige') ||
+                            feedback!.contains('saldo')
+                        ? const Color(0xFFF29279)
+                        : aqua,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SelectGuide extends StatelessWidget {
+  const SelectGuide({super.key, required this.value, required this.onChanged});
+  final String value;
+  final ValueChanged<String?> onChanged;
+  @override
+  Widget build(BuildContext c) => DropdownButtonFormField<String>(
+    initialValue: value,
+    decoration: const InputDecoration(labelText: 'Guía de trabajo'),
+    dropdownColor: blue,
+    items: [
+      for (final s in DemoStore.shipments)
+        DropdownMenuItem(
+          value: '${s['code']}',
+          child: Text('${s['code']} · ${s['status']}'),
+        ),
+    ],
+    onChanged: onChanged,
+  );
+}
+
+class _ShipmentSummary extends StatelessWidget {
+  const _ShipmentSummary({required this.item});
+  final Map<String, dynamic>? item;
+  @override
+  Widget build(BuildContext c) {
+    if (item == null) {
+      return const Notice(
+        text: 'Guía no disponible.',
+        color: Color(0xFFF29279),
+      );
+    }
+    final balance = (item!['balance'] as num?)?.toDouble() ?? 0;
+    return Container(
+      width: 620,
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: navy,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF36536E)),
+      ),
+      child: Wrap(
+        spacing: 22,
+        runSpacing: 10,
+        children: [
+          Text('${item!['route']}', style: const TextStyle(color: muted)),
+          Status(status: '${item!['status']}'),
+          Text(
+            'Saldo: Bs ${balance.toStringAsFixed(2)}',
+            style: TextStyle(
+              color: balance > 0 ? yellow : aqua,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class Management extends StatefulWidget {
+  const Management({super.key});
+  @override
+  State<Management> createState() => _ManagementState();
+}
+
+class _ManagementState extends State<Management> {
+  String active = 'CU-09';
+  bool generated = false;
+  bool saved = false;
+  @override
+  Widget build(BuildContext c) {
+    final reporting = active == 'CU-10';
+    return Frame(
+      eyebrow: reporting ? 'Jefatura y control' : 'Catálogos y auditoría',
+      title: reporting
+          ? 'Reporte operativo del piloto'
+          : 'Administrar agencias, rutas y tarifas',
+      subtitle: reporting
+          ? 'Genera un corte reproducible por agencia y periodo para decisiones operativas.'
+          : 'Los cambios sensibles exigen sesión de administrador y dejan un registro de auditoría.',
+      caseId: reporting ? 'CU-10 · Emitir reporte' : 'CU-09 · Administrar',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(
+                value: 'CU-09',
+                icon: Icon(Icons.tune_outlined),
+                label: Text('CU-09 Administración'),
+              ),
+              ButtonSegment(
+                value: 'CU-10',
+                icon: Icon(Icons.bar_chart_outlined),
+                label: Text('CU-10 Reportes'),
+              ),
+            ],
+            selected: {active},
+            onSelectionChanged: (v) => setState(() {
+              active = v.first;
+              generated = false;
+              saved = false;
+            }),
+          ),
+          const SizedBox(height: 18),
+          Surface(
+            child: reporting
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Section(
+                        n: 'REPORTE',
+                        t: 'Corte por agencia y periodo',
+                      ),
+                      const SizedBox(height: 14),
+                      const Wrap(
+                        spacing: 14,
+                        runSpacing: 14,
+                        children: [
+                          DemoField(
+                            label: 'Desde',
+                            width: 180,
+                            value: '01/12/2026',
+                          ),
+                          DemoField(
+                            label: 'Hasta',
+                            width: 180,
+                            value: '01/12/2026',
+                          ),
+                          DemoField(
+                            label: 'Agencia',
+                            width: 220,
+                            value: 'Todas las agencias',
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      FilledButton.icon(
+                        onPressed: () => setState(() => generated = true),
+                        icon: const Icon(Icons.assessment_outlined),
+                        label: const Text('Generar reporte'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: yellow,
+                          foregroundColor: navy,
+                        ),
+                      ),
+                      if (generated) ...[
+                        const SizedBox(height: 18),
+                        const Notice(
+                          text: 'Reporte generado: operación por estado, saldos pendientes e incidencias. Vista lista para exportación.',
+                          color: aqua,
+                        ),
+                        const SizedBox(height: 12),
+                        const StatusStrip(),
+                      ],
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Section(
+                        n: 'CATÁLOGO',
+                        t: 'Tarifa vigente de demostración',
+                      ),
+                      const SizedBox(height: 14),
+                      const Wrap(
+                        spacing: 14,
+                        runSpacing: 14,
+                        children: [
+                          DemoField(
+                            label: 'Ruta',
+                            width: 250,
+                            value: 'La Paz → Cochabamba',
+                          ),
+                          DemoField(
+                            label: 'Base (Bs)',
+                            width: 160,
+                            value: '20.00',
+                          ),
+                          DemoField(
+                            label: 'Kg incluidos',
+                            width: 160,
+                            value: '5',
+                          ),
+                          DemoField(
+                            label: 'Adicional por kg (Bs)',
+                            width: 200,
+                            value: '2.00',
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      FilledButton.icon(
+                        onPressed: () => setState(() => saved = true),
+                        icon: const Icon(Icons.save_outlined),
+                        label: const Text('Guardar versión de tarifa'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: yellow,
+                          foregroundColor: navy,
+                        ),
+                      ),
+                      if (saved) ...[
+                        const SizedBox(height: 16),
+                        const Notice(
+                          text: 'Versión preparada para revisión: se registró la auditoría de cambio en la demostración.',
+                          color: aqua,
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class Access extends StatefulWidget {
+  const Access({super.key});
+  @override
+  State<Access> createState() => _AccessState();
+}
+
+class _AccessState extends State<Access> {
+  bool signedIn = false;
+  String role = 'Agente de recepción';
+  @override
+  Widget build(BuildContext c) => Frame(
+    eyebrow: signedIn ? 'Sesión activa' : 'Control de acceso',
+    title: signedIn ? 'Permisos cargados para $role' : 'Iniciar sesión del TPS',
+    subtitle: 'El acceso está limitado al rol y a la agencia asignada; la clave no se expone en el prototipo.',
+    caseId: 'CU-11 · Iniciar sesión',
+    child: Surface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Section(n: 'ACCESO', t: 'Credenciales y rol'),
+          const SizedBox(height: 14),
+          DropdownButtonFormField<String>(
+            initialValue: role,
+            decoration: const InputDecoration(labelText: 'Rol de demostración'),
+            dropdownColor: blue,
+            items: const [
+              DropdownMenuItem(
+                value: 'Agente de recepción',
+                child: Text('Agente de recepción · La Paz'),
+              ),
+              DropdownMenuItem(value: 'Cajero', child: Text('Cajero · La Paz')),
+              DropdownMenuItem(
+                value: 'Operaciones destino',
+                child: Text('Operaciones destino · Cochabamba'),
+              ),
+              DropdownMenuItem(
+                value: 'Administrador',
+                child: Text('Administrador · Jefatura'),
+              ),
+            ],
+            onChanged: (v) => setState(() => role = v!),
+          ),
+          const SizedBox(height: 18),
+          FilledButton.icon(
+            onPressed: () => setState(() => signedIn = !signedIn),
+            icon: Icon(signedIn ? Icons.logout : Icons.login),
+            label: Text(
+              signedIn ? 'Cerrar sesión de demostración' : 'Ingresar con rol',
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: yellow,
+              foregroundColor: navy,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Notice(
+            text: signedIn
+                ? 'Sesión iniciada: $role. Se aplican permisos por agencia y rol.'
+                : 'La sesión de demostración permite recorrer los casos de uso sin exponer credenciales.',
+            color: signedIn ? aqua : muted,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class CaseWatermark extends StatelessWidget {
+  const CaseWatermark({super.key, required this.label});
+  final String label;
+  @override
+  Widget build(BuildContext c) => Container(
+    constraints: const BoxConstraints(maxWidth: 220),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    decoration: BoxDecoration(
+      color: aqua.withValues(alpha: .08),
+      border: Border.all(color: aqua.withValues(alpha: .35)),
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: Text(
+      label.toUpperCase(),
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: aqua,
+        fontSize: 9,
+        letterSpacing: .7,
+        fontWeight: FontWeight.bold,
+      ),
+    ),
+  );
+}
+
+class DemoField extends StatelessWidget {
+  const DemoField({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.width,
+  });
+  final String label, value;
+  final double width;
+  @override
+  Widget build(BuildContext c) => SizedBox(
+    width: width,
+    child: TextFormField(
+      initialValue: value,
+      decoration: InputDecoration(labelText: label),
+    ),
+  );
+}
+
 class Scope extends StatelessWidget {
   const Scope({super.key});
   @override
@@ -1703,6 +2314,7 @@ class Scope extends StatelessWidget {
     eyebrow: 'Alcance y límites',
     title: 'Un piloto controlado',
     subtitle: 'El sistema diseña trazabilidad para el servicio terrestre entre agencias piloto. No representa una operación en producción.',
+    caseId: 'TPS · Alcance del piloto',
     child: Wrap(
       spacing: 18,
       runSpacing: 18,
