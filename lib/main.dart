@@ -26,6 +26,41 @@ class CustodiaApp extends StatelessWidget {
         seedColor: aqua,
         brightness: Brightness.dark,
       ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFF0A223E),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 18,
+          vertical: 18,
+        ),
+        labelStyle: const TextStyle(color: muted),
+        floatingLabelStyle: const TextStyle(color: aqua),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFF36536E)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFF36536E)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: aqua, width: 1.6),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        side: const BorderSide(color: Color(0xFF36536E)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 17),
+          textStyle: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
     ),
     home: const Shell(),
   );
@@ -348,33 +383,70 @@ class _ShellState extends State<Shell> {
       const Scope(),
     ];
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topRight,
-            end: Alignment.bottomLeft,
-            colors: [Color(0xFF123B5F), navy, Color(0xFF08182E)],
+      body: Stack(
+        children: [
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: [Color(0xFF174B70), navy, Color(0xFF071426)],
+              ),
+            ),
+            child: SizedBox.expand(),
           ),
-        ),
-        child: SafeArea(
-          child: Row(
-            children: [
-              Sidebar(selected: page, onTap: (v) => setState(() => page = v)),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
-                  child: KeyedSubtree(
-                    key: ValueKey(page),
-                    child: screens[page],
+          Positioned(
+            top: -190,
+            right: -120,
+            child: _AmbientGlow(color: aqua.withValues(alpha: .13), size: 440),
+          ),
+          Positioned(
+            bottom: -240,
+            left: 120,
+            child: _AmbientGlow(
+              color: yellow.withValues(alpha: .06),
+              size: 470,
+            ),
+          ),
+          SafeArea(
+            child: Row(
+              children: [
+                Sidebar(selected: page, onTap: (v) => setState(() => page = v)),
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: KeyedSubtree(
+                      key: ValueKey(page),
+                      child: screens[page],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
+}
+
+class _AmbientGlow extends StatelessWidget {
+  const _AmbientGlow({required this.color, required this.size});
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        boxShadow: [BoxShadow(color: color, blurRadius: 120, spreadRadius: 70)],
+      ),
+    ),
+  );
 }
 
 class Sidebar extends StatelessWidget {
@@ -395,7 +467,14 @@ class Sidebar extends StatelessWidget {
     ];
     return Container(
       width: compact ? 72 : 230,
-      color: const Color(0xFF08182E),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF091D36), Color(0xFF061426)],
+        ),
+        border: Border(right: BorderSide(color: Color(0xFF28435F))),
+      ),
       padding: EdgeInsets.symmetric(
         horizontal: compact ? 10 : 18,
         vertical: 22,
@@ -556,6 +635,12 @@ class Frame extends StatelessWidget {
                   ),
                 ),
                 if (caseId != null) CaseWatermark(label: caseId!),
+                if (caseId != null)
+                  IconButton(
+                    tooltip: 'Ver procedimiento del caso de uso',
+                    onPressed: () => ProcedureSheet.show(context, caseId!),
+                    icon: const Icon(Icons.menu_book_outlined, color: aqua),
+                  ),
                 if (caseId != null && action != null) const SizedBox(width: 8),
                 ?action,
               ],
@@ -1609,18 +1694,6 @@ class _RegisterState extends State<Register> {
                   : 'Pago de destino: la guía viaja con saldo pendiente. El destinatario debe cancelarlo antes de confirmar la entrega.',
               color: paymentMode == 'ORIGEN' ? aqua : yellow,
             ),
-            const SizedBox(height: 20),
-            UseCaseSteps(
-              title: 'Flujo CU-01 y CU-02',
-              current: tariff == null ? 2 : 4,
-              steps: const [
-                'Capturar partes, ruta y bulto',
-                'Validar peso cobrable del piloto',
-                'Seleccionar tarifa vigente',
-                'Mostrar flete, versión y responsable del pago',
-                'Confirmar recepción y registrar el primer evento',
-              ],
-            ),
             const SizedBox(height: 24),
             if (result != null)
               Notice(
@@ -1825,16 +1898,6 @@ class _TrackState extends State<Track> {
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 18),
-        UseCaseSteps(
-          title: 'Pasos del CU-06',
-          current: shipment == null ? 1 : 3,
-          steps: const [
-            'Introducir código de guía',
-            'Buscar guía autorizada',
-            'Mostrar estado e historial cronológico',
-          ],
         ),
         const SizedBox(height: 20),
         if (error != null) Notice(text: error!, color: const Color(0xFFF29279)),
@@ -2284,11 +2347,16 @@ class _OperationsState extends State<Operations> {
                 ),
                 const SizedBox(height: 14),
                 _ShipmentSummary(item: shipment),
-                const SizedBox(height: 18),
-                UseCaseSteps(
-                  title: 'Pasos obligatorios de $active',
-                  steps: steps,
+                const SizedBox(height: 16),
+                FlowCommand(
+                  caseId: active,
                   current: completed,
+                  total: steps.length,
+                  instruction: completedFlow
+                      ? 'Operación finalizada. La trazabilidad de la guía ya fue actualizada.'
+                      : completed < steps.length
+                      ? steps[completed]
+                      : 'Todo está validado. Confirma la operación para registrar el resultado.',
                 ),
                 if (active == 'CU-05') ...[
                   const SizedBox(height: 12),
@@ -2510,17 +2578,6 @@ class _ManagementState extends State<Management> {
                         ],
                       ),
                       const SizedBox(height: 18),
-                      UseCaseSteps(
-                        title: 'Pasos del CU-10',
-                        current: generated ? 4 : 3,
-                        steps: const [
-                          'Elegir tipo y periodo',
-                          'Aplicar filtros por agencia',
-                          'Generar y revisar totales',
-                          'Exportar reporte autorizado',
-                        ],
-                      ),
-                      const SizedBox(height: 18),
                       FilledButton.icon(
                         onPressed: () => setState(() => generated = true),
                         icon: const Icon(Icons.assessment_outlined),
@@ -2573,17 +2630,6 @@ class _ManagementState extends State<Management> {
                             width: 200,
                             value: '2.00',
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-                      UseCaseSteps(
-                        title: 'Pasos del CU-09',
-                        current: saved ? 4 : 3,
-                        steps: const [
-                          'Seleccionar agencia, ruta o tarifa',
-                          'Validar datos y vigencia',
-                          'Confirmar cambio sensible',
-                          'Registrar auditoría',
                         ],
                       ),
                       const SizedBox(height: 18),
@@ -2655,16 +2701,6 @@ class _AccessState extends State<Access> {
             onChanged: (v) => setState(() => role = v!),
           ),
           const SizedBox(height: 18),
-          UseCaseSteps(
-            title: 'Pasos del CU-11',
-            current: signedIn ? 3 : 2,
-            steps: const [
-              'Ingresar credenciales',
-              'Verificar estado de usuario',
-              'Abrir sesión con rol y agencia',
-            ],
-          ),
-          const SizedBox(height: 18),
           FilledButton.icon(
             onPressed: () => setState(() => signedIn = !signedIn),
             icon: Icon(signedIn ? Icons.logout : Icons.login),
@@ -2689,78 +2725,307 @@ class _AccessState extends State<Access> {
   );
 }
 
-class UseCaseSteps extends StatelessWidget {
-  const UseCaseSteps({
+class FlowCommand extends StatelessWidget {
+  const FlowCommand({
     super.key,
-    required this.title,
-    required this.steps,
+    required this.caseId,
     required this.current,
+    required this.total,
+    required this.instruction,
   });
-  final String title;
-  final List<String> steps;
-  final int current;
+  final String caseId, instruction;
+  final int current, total;
 
   @override
-  Widget build(BuildContext c) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(17),
-    decoration: BoxDecoration(
-      gradient: LinearGradient(colors: [aqua.withValues(alpha: .10), navy]),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: aqua.withValues(alpha: .35)),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
+  Widget build(BuildContext context) {
+    final done = current >= total;
+    final progress = total == 0 ? 0.0 : current.clamp(0, total) / total;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(18, 15, 14, 15),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [aqua.withValues(alpha: .18), const Color(0xFF102D4A)],
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: aqua.withValues(alpha: .42)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) => Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Icon(Icons.account_tree_outlined, color: aqua, size: 18),
-            const SizedBox(width: 8),
-            Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-            const Spacer(),
-            Text(
-              '$current/${steps.length}',
-              style: const TextStyle(color: aqua, fontWeight: FontWeight.bold),
+            SizedBox(
+              width: box.maxWidth > 600 ? 460 : box.maxWidth,
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: done ? aqua : yellow,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      done ? Icons.verified_rounded : Icons.bolt_rounded,
+                      color: navy,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          done ? 'Operación preparada' : 'Siguiente acción',
+                          style: const TextStyle(
+                            color: aqua,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: .7,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          instruction,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              width: 185,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    done
+                        ? 'VALIDACIONES LISTAS'
+                        : 'PASO ${current + 1} DE $total',
+                    style: const TextStyle(
+                      color: paper,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: .7,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      minHeight: 7,
+                      value: progress,
+                      color: done ? aqua : yellow,
+                      backgroundColor: navy,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  InkWell(
+                    onTap: () => ProcedureSheet.show(context, caseId),
+                    child: const Text(
+                      'Ver procedimiento completo',
+                      style: TextStyle(color: muted, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 13),
-        for (var i = 0; i < steps.length; i++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              children: [
-                Icon(
-                  i < current
-                      ? Icons.check_circle
-                      : i == current
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                  color: i < current
-                      ? aqua
-                      : i == current
-                      ? yellow
-                      : muted,
-                  size: 18,
-                ),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    '${i + 1}. ${steps[i]}',
-                    style: TextStyle(
-                      color: i < current ? paper : muted,
-                      fontWeight: i == current
-                          ? FontWeight.w700
-                          : FontWeight.w400,
-                    ),
+      ),
+    );
+  }
+}
+
+class ProcedureSheet extends StatelessWidget {
+  const ProcedureSheet({super.key, required this.caseId});
+  final String caseId;
+
+  static const procedures = <String, List<String>>{
+    'CU-01': [
+      'Identificar al remitente y registrar sus datos de contacto.',
+      'Registrar destinatario, origen, destino y descripción del bulto.',
+      'Validar que los campos obligatorios y el peso del piloto sean correctos.',
+      'Crear la guía y guardar el primer evento de recepción.',
+    ],
+    'CU-02': [
+      'Seleccionar una ruta habilitada y el peso cobrable.',
+      'Consultar la tarifa vigente registrada para la ruta.',
+      'Calcular base, peso incluido y excedente cuando corresponda.',
+      'Mostrar el flete, la versión de tarifa y el responsable del pago.',
+    ],
+    'CU-03': [
+      'Consultar la guía y verificar el saldo pendiente.',
+      'Registrar monto, medio de pago y referencia de cobro.',
+      'Validar que el cobro no esté duplicado.',
+      'Confirmar el pago y emitir el comprobante.',
+    ],
+    'CU-04': [
+      'Elegir el viaje activo y las guías recibidas.',
+      'Asignar cada guía y verificar el conteo de bultos.',
+      'Revisar el manifiesto antes del cierre.',
+      'Cerrar el manifiesto y registrar la salida en tránsito.',
+    ],
+    'CU-05': [
+      'Abrir el manifiesto recibido en la agencia de destino.',
+      'Verificar el conteo y estado de los bultos.',
+      'Registrar diferencias cuando existan y proteger la custodia.',
+      'Confirmar la conciliación y habilitar la guía para entrega.',
+    ],
+    'CU-06': [
+      'Ingresar el código de guía autorizado.',
+      'Consultar el estado actual de la encomienda.',
+      'Mostrar el historial cronológico de eventos y agencias.',
+    ],
+    'CU-07': [
+      'Consultar una guía disponible en la agencia de destino.',
+      'Acreditar al receptor con su documento.',
+      'Verificar que no haya saldo pendiente ni bloqueo.',
+      'Confirmar la entrega y emitir la constancia.',
+    ],
+    'CU-08': [
+      'Seleccionar tipo de incidencia y registrar el hecho.',
+      'Adjuntar la evidencia y clasificar la afectación.',
+      'Bloquear o derivar la guía cuando corresponda.',
+      'Registrar responsable, seguimiento y resolución.',
+    ],
+    'CU-09': [
+      'Seleccionar el catálogo: agencia, ruta, usuario o tarifa.',
+      'Registrar o editar datos con vigencia y validaciones.',
+      'Confirmar el cambio sensible con autorización.',
+      'Guardar la versión y su auditoría.',
+    ],
+    'CU-10': [
+      'Elegir tipo de reporte, periodo y agencia.',
+      'Aplicar filtros sobre la operación registrada.',
+      'Revisar totales de guías, saldos e incidencias.',
+      'Emitir el reporte para jefatura.',
+    ],
+    'CU-11': [
+      'Ingresar credenciales del usuario.',
+      'Verificar que el usuario esté activo.',
+      'Cargar su rol y agencia autorizada.',
+      'Abrir la sesión y dejar registro de acceso.',
+    ],
+  };
+
+  static void show(BuildContext context, String caseId) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => ProcedureSheet(caseId: caseId),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ids = RegExp(r'CU-\\d{2}')
+        .allMatches(caseId)
+        .map((m) => m.group(0)!)
+        .toSet()
+        .toList();
+    return SafeArea(
+      top: false,
+      child: Container(
+        constraints: const BoxConstraints(maxHeight: 650),
+        padding: const EdgeInsets.fromLTRB(24, 18, 24, 30),
+        decoration: const BoxDecoration(
+          color: Color(0xFF0A213D),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: muted,
+                    borderRadius: BorderRadius.circular(99),
                   ),
                 ),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'PROCEDIMIENTO DEL CASO DE USO',
+                style: TextStyle(
+                  color: aqua,
+                  letterSpacing: 1,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                ids.join('  ·  '),
+                style: const TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 18),
+              for (final id in ids) ...[
+                if (ids.length > 1)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 8),
+                    child: Text(
+                      id,
+                      style: const TextStyle(
+                        color: yellow,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                for (final entry
+                    in (procedures[id] ?? const <String>[]).indexed)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF123554),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFF36536E)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 30,
+                          height: 30,
+                          alignment: Alignment.center,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF1C5476),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            '${entry.$1 + 1}',
+                            style: const TextStyle(
+                              color: yellow,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(entry.$2)),
+                      ],
+                    ),
+                  ),
               ],
-            ),
+            ],
           ),
-      ],
-    ),
-  );
+        ),
+      ),
+    );
+  }
 }
 
 class CaseWatermark extends StatelessWidget {
@@ -2907,20 +3172,20 @@ class Surface extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext c) => Container(
-    padding: const EdgeInsets.all(24),
+    padding: const EdgeInsets.all(26),
     decoration: BoxDecoration(
       gradient: const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFF174363), blue],
+        colors: [Color(0xFF1A4A6A), Color(0xFF102F4D), Color(0xFF0E2945)],
       ),
-      borderRadius: BorderRadius.circular(18),
-      border: Border.all(color: const Color(0xFF36536E)),
+      borderRadius: BorderRadius.circular(22),
+      border: Border.all(color: const Color(0xFF456985)),
       boxShadow: const [
         BoxShadow(
-          color: Color(0x44000000),
-          blurRadius: 18,
-          offset: Offset(0, 9),
+          color: Color(0x55000000),
+          blurRadius: 26,
+          offset: Offset(0, 14),
         ),
       ],
     ),
