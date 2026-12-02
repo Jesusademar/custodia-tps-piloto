@@ -10,6 +10,28 @@ const yellow = Color(0xFFF5DD4B);
 const paper = Color(0xFFF6F3EA);
 const muted = Color(0xFF9EB3C7);
 
+class AppSession {
+  static final role = ValueNotifier<String?>(null);
+
+  static bool allowsPage(int page, String? currentRole) =>
+      switch (currentRole) {
+        'Administrador' => true,
+        'Agente de recepción' =>
+          page == 0 || page == 1 || page == 2 || page == 5 || page == 6,
+        'Cajero' =>
+          page == 0 || page == 2 || page == 3 || page == 5 || page == 6,
+        'Operaciones destino' =>
+          page == 0 || page == 2 || page == 3 || page == 5 || page == 6,
+        _ => page == 0 || page == 2 || page == 5 || page == 6,
+      };
+
+  static bool allowsOperation(String caseId, String? currentRole) =>
+      currentRole == 'Administrador' ||
+      (currentRole == 'Cajero' && caseId == 'CU-03') ||
+      (currentRole == 'Operaciones destino' &&
+          const {'CU-04', 'CU-05', 'CU-07', 'CU-08'}.contains(caseId));
+}
+
 void main() => runApp(const CustodiaApp());
 
 class CustodiaApp extends StatelessWidget {
@@ -142,6 +164,7 @@ class DemoStore {
       'code': 'ENC000000001',
       'route': 'La Paz → Cochabamba',
       'status': 'EN_TRANSITO',
+      'createdOn': '2026-12-02',
       'balance': 0.0,
       'paymentMode': 'ORIGEN',
       'events': [
@@ -154,6 +177,7 @@ class DemoStore {
       'code': 'ENC000000002',
       'route': 'Cochabamba → Santa Cruz',
       'status': 'DISPONIBLE',
+      'createdOn': '2026-12-02',
       'balance': 0.0,
       'paymentMode': 'ORIGEN',
       'events': [
@@ -166,6 +190,7 @@ class DemoStore {
       'code': 'ENC000000003',
       'route': 'Santa Cruz → La Paz',
       'status': 'RECIBIDA',
+      'createdOn': '2026-12-02',
       'balance': 18.0,
       'paymentMode': 'DESTINO',
       'events': [
@@ -280,6 +305,7 @@ class DemoStore {
       'fee': request['fee'] ?? 0.0,
       'paymentMode': request['paymentMode'] ?? 'DESTINO',
       'createdAt': 'Ahora',
+      'createdOn': DateTime.now().toIso8601String().substring(0, 10),
       'events': [
         {'type': 'RECIBIDA', 'at': 'Ahora', 'agency': request['origin']},
         if (request['paymentMode'] == 'ORIGEN')
@@ -361,71 +387,91 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    final screens = [
-      Dashboard(
-        data: data,
-        loading: loading,
-        online: online,
-        notice: notice,
-        onRefresh: refresh,
-        onNew: () => setState(() => page = 1),
-        onTrack: () => setState(() => page = 2),
-        onTrackCode: (code) => setState(() {
-          trackCode = code;
-          page = 2;
-        }),
-      ),
-      Register(api: api, onCreated: refresh),
-      Track(key: ValueKey(trackCode), api: api, initialCode: trackCode),
-      Operations(onChanged: refresh),
-      const Management(),
-      const Access(),
-      const Scope(),
-    ];
-    return Scaffold(
-      body: Stack(
-        children: [
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topRight,
-                end: Alignment.bottomLeft,
-                colors: [Color(0xFF174B70), navy, Color(0xFF071426)],
-              ),
-            ),
-            child: SizedBox.expand(),
+    return ValueListenableBuilder<String?>(
+      valueListenable: AppSession.role,
+      builder: (context, role, _) {
+        final screens = [
+          Dashboard(
+            data: data,
+            loading: loading,
+            online: online,
+            notice: notice,
+            onRefresh: refresh,
+            onNew: () => setState(() => page = 1),
+            onTrack: () => setState(() => page = 2),
+            onTrackCode: (code) => setState(() {
+              trackCode = code;
+              page = 2;
+            }),
           ),
-          Positioned(
-            top: -190,
-            right: -120,
-            child: _AmbientGlow(color: aqua.withValues(alpha: .13), size: 440),
-          ),
-          Positioned(
-            bottom: -240,
-            left: 120,
-            child: _AmbientGlow(
-              color: yellow.withValues(alpha: .06),
-              size: 470,
-            ),
-          ),
-          SafeArea(
-            child: Row(
-              children: [
-                Sidebar(selected: page, onTap: (v) => setState(() => page = v)),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    child: KeyedSubtree(
-                      key: ValueKey(page),
-                      child: screens[page],
-                    ),
+          Register(api: api, onCreated: refresh, role: role),
+          Track(key: ValueKey(trackCode), api: api, initialCode: trackCode),
+          Operations(onChanged: refresh, role: role),
+          Management(role: role),
+          const Access(),
+          const Scope(),
+        ];
+        return Scaffold(
+          body: Stack(
+            children: [
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topRight,
+                    end: Alignment.bottomLeft,
+                    colors: [Color(0xFF174B70), navy, Color(0xFF071426)],
                   ),
                 ),
-              ],
-            ),
+                child: SizedBox.expand(),
+              ),
+              Positioned(
+                top: -190,
+                right: -120,
+                child: _AmbientGlow(
+                  color: aqua.withValues(alpha: .13),
+                  size: 440,
+                ),
+              ),
+              Positioned(
+                bottom: -240,
+                left: 120,
+                child: _AmbientGlow(
+                  color: yellow.withValues(alpha: .06),
+                  size: 470,
+                ),
+              ),
+              SafeArea(
+                child: Row(
+                  children: [
+                    Sidebar(
+                      selected: page,
+                      role: role,
+                      onTap: (v) {
+                        if (!AppSession.allowsPage(v, role)) {
+                          setState(
+                            () => notice = 'Tu rol no tiene permiso para acceder a esta opción.',
+                          );
+                          return;
+                        }
+                        setState(() => page = v);
+                      },
+                    ),
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: KeyedSubtree(
+                          key: ValueKey(page),
+                          child: screens[page],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -450,8 +496,14 @@ class _AmbientGlow extends StatelessWidget {
 }
 
 class Sidebar extends StatelessWidget {
-  const Sidebar({super.key, required this.selected, required this.onTap});
+  const Sidebar({
+    super.key,
+    required this.selected,
+    required this.role,
+    required this.onTap,
+  });
   final int selected;
+  final String? role;
   final ValueChanged<int> onTap;
   @override
   Widget build(BuildContext context) {
@@ -511,6 +563,7 @@ class Sidebar extends StatelessWidget {
               icon: items[i].$1,
               label: items[i].$2,
               active: selected == i,
+              locked: !AppSession.allowsPage(i, role),
               compact: compact,
               onTap: () => onTap(i),
             ),
@@ -554,16 +607,17 @@ class _Nav extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.active,
+    required this.locked,
     required this.compact,
     required this.onTap,
   });
   final IconData icon;
   final String label;
-  final bool active, compact;
+  final bool active, locked, compact;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
+    onTap: locked ? null : onTap,
     borderRadius: BorderRadius.circular(12),
     child: Container(
       padding: EdgeInsets.symmetric(
@@ -576,13 +630,20 @@ class _Nav extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(icon, color: active ? yellow : muted),
+          Icon(
+            locked ? Icons.lock_outline : icon,
+            color: active ? yellow : muted,
+          ),
           if (!compact) ...[
             const SizedBox(width: 12),
             Text(
               label,
               style: TextStyle(
-                color: active ? Colors.white : muted,
+                color: locked
+                    ? muted.withValues(alpha: .45)
+                    : active
+                    ? Colors.white
+                    : muted,
                 fontWeight: active ? FontWeight.bold : FontWeight.w500,
               ),
             ),
@@ -1429,9 +1490,15 @@ class Process extends StatelessWidget {
 }
 
 class Register extends StatefulWidget {
-  const Register({super.key, required this.api, required this.onCreated});
+  const Register({
+    super.key,
+    required this.api,
+    required this.onCreated,
+    required this.role,
+  });
   final Api api;
   final Future<void> Function() onCreated;
+  final String? role;
   @override
   State<Register> createState() => _RegisterState();
 }
@@ -1551,175 +1618,182 @@ class _RegisterState extends State<Register> {
   }
 
   @override
-  Widget build(BuildContext c) => Frame(
-    eyebrow: 'Recepción',
-    title: 'Registrar una nueva guía',
-    subtitle:
-        'La API crea la guía, el bulto y el primer evento en una transacción.',
-    caseId: 'CU-01 + CU-02',
-    child: Surface(
-      child: Form(
-        key: form,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Section(n: '01', t: 'Partes y ruta'),
-            const SizedBox(height: 14),
-            LayoutBuilder(
-              builder: (c, b) => Wrap(
-                spacing: 14,
-                runSpacing: 14,
+  Widget build(BuildContext c) => !AppSession.allowsPage(1, widget.role)
+      ? const AccessDenied(
+          title: 'Recepción restringida',
+          detail: 'Inicia sesión como Agente de recepción o Administrador para registrar guías.',
+        )
+      : Frame(
+          eyebrow: 'Recepción',
+          title: 'Registrar una nueva guía',
+          subtitle: 'La API crea la guía, el bulto y el primer evento en una transacción.',
+          caseId: 'CU-01 + CU-02',
+          child: Surface(
+            child: Form(
+              key: form,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Input(
-                    controller: sender,
-                    label: 'Nombre del remitente',
-                    width: b.maxWidth > 800 ? 300 : b.maxWidth,
-                  ),
-                  Input(
-                    controller: sdoc,
-                    label: 'Documento del remitente',
-                    width: b.maxWidth > 800 ? 220 : b.maxWidth,
-                  ),
-                  Input(
-                    controller: recipient,
-                    label: 'Nombre del destinatario',
-                    width: b.maxWidth > 800 ? 300 : b.maxWidth,
-                  ),
-                  Input(
-                    controller: rdoc,
-                    label: 'Documento del destinatario',
-                    width: b.maxWidth > 800 ? 220 : b.maxWidth,
-                  ),
-                  Route(
-                    label: 'Origen',
-                    value: origin,
-                    onChanged: (v) => setState(() {
-                      origin = v!;
-                      tariff = null;
-                    }),
-                    width: 220,
-                  ),
-                  Route(
-                    label: 'Destino',
-                    value: dest,
-                    onChanged: (v) => setState(() {
-                      dest = v!;
-                      tariff = null;
-                    }),
-                    width: 220,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 30),
-            const Section(n: '02', t: 'Bulto y confirmación'),
-            const SizedBox(height: 14),
-            LayoutBuilder(
-              builder: (c, b) => Wrap(
-                spacing: 14,
-                runSpacing: 14,
-                children: [
-                  Input(
-                    controller: desc,
-                    label: 'Descripción del bulto',
-                    width: b.maxWidth > 800 ? 440 : b.maxWidth,
-                  ),
-                  Input(
-                    controller: weight,
-                    label: 'Peso cobrable (kg)',
-                    width: 210,
-                    keyboard: TextInputType.number,
-                    onChanged: (_) => setState(() => tariff = null),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 30),
-            const Section(n: '03', t: 'Tarifa vigente y costo de envío'),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 14,
-              runSpacing: 14,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: quoting ? null : calculateQuote,
-                  icon: const Icon(Icons.calculate_outlined),
-                  label: Text(quoting ? 'Calculando…' : 'Calcular tarifa'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: aqua,
-                    side: const BorderSide(color: aqua),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 17,
+                  const Section(n: '01', t: 'Partes y ruta'),
+                  const SizedBox(height: 14),
+                  LayoutBuilder(
+                    builder: (c, b) => Wrap(
+                      spacing: 14,
+                      runSpacing: 14,
+                      children: [
+                        Input(
+                          controller: sender,
+                          label: 'Nombre del remitente',
+                          width: b.maxWidth > 800 ? 300 : b.maxWidth,
+                        ),
+                        Input(
+                          controller: sdoc,
+                          label: 'Documento del remitente',
+                          width: b.maxWidth > 800 ? 220 : b.maxWidth,
+                        ),
+                        Input(
+                          controller: recipient,
+                          label: 'Nombre del destinatario',
+                          width: b.maxWidth > 800 ? 300 : b.maxWidth,
+                        ),
+                        Input(
+                          controller: rdoc,
+                          label: 'Documento del destinatario',
+                          width: b.maxWidth > 800 ? 220 : b.maxWidth,
+                        ),
+                        Route(
+                          label: 'Origen',
+                          value: origin,
+                          onChanged: (v) => setState(() {
+                            origin = v!;
+                            tariff = null;
+                          }),
+                          width: 220,
+                        ),
+                        Route(
+                          label: 'Destino',
+                          value: dest,
+                          onChanged: (v) => setState(() {
+                            dest = v!;
+                            tariff = null;
+                          }),
+                          width: 220,
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                if (tariff != null) TariffQuote(data: tariff!),
-              ],
-            ),
-            if (quoteError != null) ...[
-              const SizedBox(height: 12),
-              Notice(text: quoteError!, color: const Color(0xFFF29279)),
-            ],
-            const SizedBox(height: 30),
-            const Section(n: '04', t: 'Responsable del pago'),
-            const SizedBox(height: 14),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(
-                  value: 'ORIGEN',
-                  icon: Icon(Icons.payments_outlined),
-                  label: Text('Paga remitente ahora'),
-                ),
-                ButtonSegment(
-                  value: 'DESTINO',
-                  icon: Icon(Icons.account_balance_wallet_outlined),
-                  label: Text('Saldo pendiente destino'),
-                ),
-              ],
-              selected: {paymentMode},
-              onSelectionChanged: (v) => setState(() => paymentMode = v.first),
-            ),
-            const SizedBox(height: 14),
-            Notice(
-              text: paymentMode == 'ORIGEN'
-                  ? 'Pago de origen: el remitente cancela el total al registrar. Se guarda el comprobante y la guía queda sin saldo.'
-                  : 'Pago de destino: la guía viaja con saldo pendiente. El destinatario debe cancelarlo antes de confirmar la entrega.',
-              color: paymentMode == 'ORIGEN' ? aqua : yellow,
-            ),
-            const SizedBox(height: 24),
-            if (result != null)
-              Notice(
-                text: result!,
-                color: result!.startsWith('Guía')
-                    ? aqua
-                    : const Color(0xFFF29279),
+                  const SizedBox(height: 30),
+                  const Section(n: '02', t: 'Bulto y confirmación'),
+                  const SizedBox(height: 14),
+                  LayoutBuilder(
+                    builder: (c, b) => Wrap(
+                      spacing: 14,
+                      runSpacing: 14,
+                      children: [
+                        Input(
+                          controller: desc,
+                          label: 'Descripción del bulto',
+                          width: b.maxWidth > 800 ? 440 : b.maxWidth,
+                        ),
+                        Input(
+                          controller: weight,
+                          label: 'Peso cobrable (kg)',
+                          width: 210,
+                          keyboard: TextInputType.number,
+                          onChanged: (_) => setState(() => tariff = null),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+                  const Section(n: '03', t: 'Tarifa vigente y costo de envío'),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 14,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: quoting ? null : calculateQuote,
+                        icon: const Icon(Icons.calculate_outlined),
+                        label: Text(
+                          quoting ? 'Calculando…' : 'Calcular tarifa',
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: aqua,
+                          side: const BorderSide(color: aqua),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 17,
+                          ),
+                        ),
+                      ),
+                      if (tariff != null) TariffQuote(data: tariff!),
+                    ],
+                  ),
+                  if (quoteError != null) ...[
+                    const SizedBox(height: 12),
+                    Notice(text: quoteError!, color: const Color(0xFFF29279)),
+                  ],
+                  const SizedBox(height: 30),
+                  const Section(n: '04', t: 'Responsable del pago'),
+                  const SizedBox(height: 14),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 'ORIGEN',
+                        icon: Icon(Icons.payments_outlined),
+                        label: Text('Paga remitente ahora'),
+                      ),
+                      ButtonSegment(
+                        value: 'DESTINO',
+                        icon: Icon(Icons.account_balance_wallet_outlined),
+                        label: Text('Saldo pendiente destino'),
+                      ),
+                    ],
+                    selected: {paymentMode},
+                    onSelectionChanged: (v) =>
+                        setState(() => paymentMode = v.first),
+                  ),
+                  const SizedBox(height: 14),
+                  Notice(
+                    text: paymentMode == 'ORIGEN'
+                        ? 'Pago de origen: el remitente cancela el total al registrar. Se guarda el comprobante y la guía queda sin saldo.'
+                        : 'Pago de destino: la guía viaja con saldo pendiente. El destinatario debe cancelarlo antes de confirmar la entrega.',
+                    color: paymentMode == 'ORIGEN' ? aqua : yellow,
+                  ),
+                  const SizedBox(height: 24),
+                  if (result != null)
+                    Notice(
+                      text: result!,
+                      color: result!.startsWith('Guía')
+                          ? aqua
+                          : const Color(0xFFF29279),
+                    ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: sending ? null : submit,
+                    icon: const Icon(Icons.check_circle_outline),
+                    label: Text(sending ? 'Registrando…' : 'Confirmar guía'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: yellow,
+                      foregroundColor: navy,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 17,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Piloto: hasta 30 kg por bulto. En esta página pública la tarifa usa la tabla vigente de demostración; la versión local la consulta en PostgreSQL.',
+                    style: TextStyle(color: muted, fontSize: 13),
+                  ),
+                ],
               ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: sending ? null : submit,
-              icon: const Icon(Icons.check_circle_outline),
-              label: Text(sending ? 'Registrando…' : 'Confirmar guía'),
-              style: FilledButton.styleFrom(
-                backgroundColor: yellow,
-                foregroundColor: navy,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 22,
-                  vertical: 17,
-                ),
-              ),
             ),
-            const SizedBox(height: 14),
-            const Text(
-              'Piloto: hasta 30 kg por bulto. En esta página pública la tarifa usa la tabla vigente de demostración; la versión local la consulta en PostgreSQL.',
-              style: TextStyle(color: muted, fontSize: 13),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
+          ),
+        );
 }
 
 class TariffQuote extends StatelessWidget {
@@ -2107,8 +2181,9 @@ class DetailItem extends StatelessWidget {
 }
 
 class Operations extends StatefulWidget {
-  const Operations({super.key, required this.onChanged});
+  const Operations({super.key, required this.onChanged, required this.role});
   final Future<void> Function() onChanged;
+  final String? role;
 
   @override
   State<Operations> createState() => _OperationsState();
@@ -2430,6 +2505,7 @@ class _OperationsState extends State<Operations> {
         'Registra evidencia, bloquea la operación si procede y deja el expediente trazable.',
       ),
     };
+    final allowed = AppSession.allowsOperation(active, widget.role);
     return Frame(
       eyebrow: 'Operación de agencias',
       title: copy.$1,
@@ -2469,54 +2545,61 @@ class _OperationsState extends State<Operations> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Section(n: 'OPERACIÓN', t: 'Guía y validaciones'),
-                const SizedBox(height: 16),
-                SelectGuide(
-                  value: code,
-                  onChanged: (v) => setState(() {
-                    code = v!;
-                    feedback = null;
-                  }),
-                ),
-                const SizedBox(height: 14),
-                _ShipmentSummary(item: shipment),
-                const SizedBox(height: 24),
-                Section(
-                  n: 'DATOS',
-                  t: switch (active) {
-                    'CU-03' => 'Cobro y comprobante',
-                    'CU-04' => 'Datos del manifiesto',
-                    'CU-05' => 'Verificación de arribo',
-                    'CU-07' => 'Acreditación del receptor',
-                    _ => 'Registro de incidencia',
-                  },
-                ),
-                const SizedBox(height: 14),
-                dataFields(),
-                const SizedBox(height: 18),
-                FilledButton.icon(
-                  onPressed: run,
-                  icon: Icon(
-                    active == 'CU-08'
-                        ? Icons.report_outlined
-                        : Icons.check_circle_outline,
-                  ),
-                  label: Text(actionLabel),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: yellow,
-                    foregroundColor: navy,
-                  ),
-                ),
-                if (feedback != null) ...[
+                if (!allowed)
+                  const Notice(
+                    text: 'Tu rol no tiene permiso para ejecutar este caso de uso. Selecciona una operación habilitada o inicia sesión con otro rol.',
+                    color: Color(0xFFF29279),
+                  )
+                else ...[
+                  const Section(n: 'OPERACIÓN', t: 'Guía y validaciones'),
                   const SizedBox(height: 16),
-                  Notice(
-                    text: feedback!,
-                    color:
-                        feedback!.contains('exige') ||
-                            feedback!.contains('saldo')
-                        ? const Color(0xFFF29279)
-                        : aqua,
+                  SelectGuide(
+                    value: code,
+                    onChanged: (v) => setState(() {
+                      code = v!;
+                      feedback = null;
+                    }),
                   ),
+                  const SizedBox(height: 14),
+                  _ShipmentSummary(item: shipment),
+                  const SizedBox(height: 24),
+                  Section(
+                    n: 'DATOS',
+                    t: switch (active) {
+                      'CU-03' => 'Cobro y comprobante',
+                      'CU-04' => 'Datos del manifiesto',
+                      'CU-05' => 'Verificación de arribo',
+                      'CU-07' => 'Acreditación del receptor',
+                      _ => 'Registro de incidencia',
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  dataFields(),
+                  const SizedBox(height: 18),
+                  FilledButton.icon(
+                    onPressed: run,
+                    icon: Icon(
+                      active == 'CU-08'
+                          ? Icons.report_outlined
+                          : Icons.check_circle_outline,
+                    ),
+                    label: Text(actionLabel),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: yellow,
+                      foregroundColor: navy,
+                    ),
+                  ),
+                  if (feedback != null) ...[
+                    const SizedBox(height: 16),
+                    Notice(
+                      text: feedback!,
+                      color:
+                          feedback!.contains('exige') ||
+                              feedback!.contains('saldo')
+                          ? const Color(0xFFF29279)
+                          : aqua,
+                    ),
+                  ],
                 ],
               ],
             ),
@@ -2587,7 +2670,8 @@ class _ShipmentSummary extends StatelessWidget {
 }
 
 class Management extends StatefulWidget {
-  const Management({super.key});
+  const Management({super.key, required this.role});
+  final String? role;
   @override
   State<Management> createState() => _ManagementState();
 }
@@ -2596,8 +2680,92 @@ class _ManagementState extends State<Management> {
   String active = 'CU-09';
   bool generated = false;
   bool saved = false;
+  String? reportError;
+  String reportAgency = 'Todas las agencias';
+  final reportFrom = TextEditingController(text: '01/12/2026');
+  final reportUntil = TextEditingController(text: '02/12/2026');
+  final tariffRoute = TextEditingController(text: 'La Paz → Cochabamba');
+  final tariffBase = TextEditingController(text: '20.00');
+  final tariffIncludedKg = TextEditingController(text: '5');
+  final tariffExtraKg = TextEditingController(text: '2.00');
+
+  @override
+  void dispose() {
+    for (final controller in [
+      reportFrom,
+      reportUntil,
+      tariffRoute,
+      tariffBase,
+      tariffIncludedKg,
+      tariffExtraKg,
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  DateTime? parseReportDate(String value) {
+    final parts = value.split('/');
+    if (parts.length != 3) return null;
+    final day = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    final year = int.tryParse(parts[2]);
+    if (day == null || month == null || year == null) return null;
+    return DateTime(year, month, day);
+  }
+
+  List<Map<String, dynamic>> get reportItems {
+    final from = parseReportDate(reportFrom.text);
+    final until = parseReportDate(reportUntil.text);
+    final endOfDay = until == null
+        ? null
+        : DateTime(until.year, until.month, until.day, 23, 59, 59);
+    return DemoStore.shipments.where((item) {
+      final agencyMatches =
+          reportAgency == 'Todas las agencias' ||
+          item['route'].toString().contains(reportAgency);
+      final registered = DateTime.tryParse('${item['createdOn']}');
+      final dateMatches =
+          (from == null || registered == null || !registered.isBefore(from)) &&
+          (endOfDay == null ||
+              registered == null ||
+              !registered.isAfter(endOfDay));
+      return agencyMatches && dateMatches;
+    }).toList();
+  }
+
+  int reportCount(String status) =>
+      reportItems.where((item) => item['status'] == status).length;
+
+  double get pendingTotal => reportItems.fold<double>(
+    0,
+    (sum, item) => sum + ((item['balance'] as num?)?.toDouble() ?? 0),
+  );
+
+  void generateReport() {
+    final from = parseReportDate(reportFrom.text);
+    final until = parseReportDate(reportUntil.text);
+    if (from == null || until == null || from.isAfter(until)) {
+      setState(() {
+        generated = false;
+        reportError = 'Ingresa fechas válidas en formato dd/mm/aaaa.';
+      });
+      return;
+    }
+    setState(() {
+      reportError = null;
+      generated = true;
+    });
+  }
+
   @override
   Widget build(BuildContext c) {
+    if (widget.role != 'Administrador') {
+      return const AccessDenied(
+        title: 'Gestión restringida',
+        detail: 'Solo el rol Administrador puede modificar catálogos y emitir reportes de jefatura.',
+      );
+    }
     final reporting = active == 'CU-10';
     return Frame(
       eyebrow: reporting ? 'Jefatura y control' : 'Catálogos y auditoría',
@@ -2642,30 +2810,57 @@ class _ManagementState extends State<Management> {
                         t: 'Corte por agencia y periodo',
                       ),
                       const SizedBox(height: 14),
-                      const Wrap(
+                      Wrap(
                         spacing: 14,
                         runSpacing: 14,
                         children: [
-                          DemoField(
+                          Input(
                             label: 'Desde',
                             width: 180,
-                            value: '01/12/2026',
+                            controller: reportFrom,
                           ),
-                          DemoField(
+                          Input(
                             label: 'Hasta',
                             width: 180,
-                            value: '01/12/2026',
+                            controller: reportUntil,
                           ),
-                          DemoField(
-                            label: 'Agencia',
+                          SizedBox(
                             width: 220,
-                            value: 'Todas las agencias',
+                            child: DropdownButtonFormField<String>(
+                              initialValue: reportAgency,
+                              decoration: const InputDecoration(
+                                labelText: 'Agencia',
+                              ),
+                              dropdownColor: blue,
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'Todas las agencias',
+                                  child: Text('Todas las agencias'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'La Paz',
+                                  child: Text('La Paz'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'Cochabamba',
+                                  child: Text('Cochabamba'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'Santa Cruz',
+                                  child: Text('Santa Cruz'),
+                                ),
+                              ],
+                              onChanged: (value) => setState(() {
+                                reportAgency = value!;
+                                generated = false;
+                              }),
+                            ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 18),
                       FilledButton.icon(
-                        onPressed: () => setState(() => generated = true),
+                        onPressed: generateReport,
                         icon: const Icon(Icons.assessment_outlined),
                         label: const Text('Generar reporte'),
                         style: FilledButton.styleFrom(
@@ -2673,14 +2868,58 @@ class _ManagementState extends State<Management> {
                           foregroundColor: navy,
                         ),
                       ),
+                      if (reportError != null) ...[
+                        const SizedBox(height: 14),
+                        Notice(
+                          text: reportError!,
+                          color: const Color(0xFFF29279),
+                        ),
+                      ],
                       if (generated) ...[
                         const SizedBox(height: 18),
-                        const Notice(
-                          text: 'Reporte generado: operación por estado, saldos pendientes e incidencias. Vista lista para exportación.',
+                        Notice(
+                          text:
+                              'Reporte de ${reportAgency.toLowerCase()} del ${reportFrom.text} al ${reportUntil.text}. Se analizaron ${reportItems.length} guía(s) registradas.',
                           color: aqua,
                         ),
                         const SizedBox(height: 12),
-                        const StatusStrip(),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: [
+                            Metric(
+                              value: reportCount('RECIBIDA'),
+                              label: 'RECIBIDAS',
+                              detail: 'Pendientes de despacho',
+                              color: yellow,
+                            ),
+                            Metric(
+                              value: reportCount('EN_TRANSITO'),
+                              label: 'EN TRÁNSITO',
+                              detail: 'En viaje',
+                              color: const Color(0xFF8ED6F4),
+                            ),
+                            Metric(
+                              value: reportCount('DISPONIBLE'),
+                              label: 'DISPONIBLES',
+                              detail: 'Listas para entregar',
+                              color: const Color(0xFFB6B3F7),
+                            ),
+                            Metric(
+                              value: reportCount('EN_REVISION'),
+                              label: 'INCIDENCIAS',
+                              detail: 'En revisión de custodia',
+                              color: const Color(0xFFF29279),
+                            ),
+                            Metric(
+                              value: pendingTotal.round(),
+                              label: 'SALDO PENDIENTE',
+                              detail:
+                                  'Bs ${pendingTotal.toStringAsFixed(2)} por cobrar',
+                              color: aqua,
+                            ),
+                          ],
+                        ),
                       ],
                     ],
                   )
@@ -2692,29 +2931,32 @@ class _ManagementState extends State<Management> {
                         t: 'Tarifa vigente de demostración',
                       ),
                       const SizedBox(height: 14),
-                      const Wrap(
+                      Wrap(
                         spacing: 14,
                         runSpacing: 14,
                         children: [
-                          DemoField(
+                          Input(
                             label: 'Ruta',
                             width: 250,
-                            value: 'La Paz → Cochabamba',
+                            controller: tariffRoute,
                           ),
-                          DemoField(
+                          Input(
                             label: 'Base (Bs)',
                             width: 160,
-                            value: '20.00',
+                            controller: tariffBase,
+                            keyboard: TextInputType.number,
                           ),
-                          DemoField(
+                          Input(
                             label: 'Kg incluidos',
                             width: 160,
-                            value: '5',
+                            controller: tariffIncludedKg,
+                            keyboard: TextInputType.number,
                           ),
-                          DemoField(
+                          Input(
                             label: 'Adicional por kg (Bs)',
                             width: 200,
-                            value: '2.00',
+                            controller: tariffExtraKg,
+                            keyboard: TextInputType.number,
                           ),
                         ],
                       ),
@@ -2752,10 +2994,16 @@ class Access extends StatefulWidget {
 
 class _AccessState extends State<Access> {
   bool signedIn = false;
-  String role = 'Agente de recepción';
+  String role = 'Administrador';
   final user = TextEditingController(text: 'admin');
   final password = TextEditingController();
   String? accessError;
+  static const accounts = {
+    'admin': 'Administrador',
+    'recepcion': 'Agente de recepción',
+    'caja': 'Cajero',
+    'operaciones': 'Operaciones destino',
+  };
 
   @override
   void dispose() {
@@ -2770,19 +3018,22 @@ class _AccessState extends State<Access> {
         signedIn = false;
         accessError = null;
         password.clear();
+        AppSession.role.value = null;
       });
       return;
     }
-    if (user.text.trim().toLowerCase() != 'admin' || password.text != 'admin') {
+    final accountRole = accounts[user.text.trim().toLowerCase()];
+    if (accountRole == null || password.text != 'admin') {
       setState(
-        () => accessError =
-            'Credenciales inválidas. Para la demostración usa admin / admin.',
+        () => accessError = 'Credenciales inválidas. Usa admin, recepcion, caja u operaciones; la clave es admin.',
       );
       return;
     }
     setState(() {
       signedIn = true;
+      role = accountRole;
       accessError = null;
+      AppSession.role.value = accountRole;
     });
   }
 
@@ -2812,26 +3063,9 @@ class _AccessState extends State<Access> {
             ],
           ),
           const SizedBox(height: 14),
-          DropdownButtonFormField<String>(
-            initialValue: role,
-            decoration: const InputDecoration(labelText: 'Rol de demostración'),
-            dropdownColor: blue,
-            items: const [
-              DropdownMenuItem(
-                value: 'Agente de recepción',
-                child: Text('Agente de recepción · La Paz'),
-              ),
-              DropdownMenuItem(value: 'Cajero', child: Text('Cajero · La Paz')),
-              DropdownMenuItem(
-                value: 'Operaciones destino',
-                child: Text('Operaciones destino · Cochabamba'),
-              ),
-              DropdownMenuItem(
-                value: 'Administrador',
-                child: Text('Administrador · Jefatura'),
-              ),
-            ],
-            onChanged: (v) => setState(() => role = v!),
+          Notice(
+            text: signedIn ? 'Rol asignado: $role.' : 'Cuentas disponibles: admin, recepcion, caja y operaciones. Todas usan la contraseña admin.',
+            color: signedIn ? aqua : muted,
           ),
           const SizedBox(height: 18),
           FilledButton.icon(
@@ -2855,6 +3089,37 @@ class _AccessState extends State<Access> {
                 ? 'Sesión iniciada: $role. Se aplican permisos por agencia y rol.'
                 : 'La sesión de demostración permite recorrer los casos de uso sin exponer credenciales.',
             color: signedIn ? aqua : muted,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class AccessDenied extends StatelessWidget {
+  const AccessDenied({super.key, required this.title, required this.detail});
+  final String title, detail;
+
+  @override
+  Widget build(BuildContext context) => Frame(
+    eyebrow: 'Acceso protegido',
+    title: title,
+    subtitle: detail,
+    caseId: 'Control de roles',
+    child: Surface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: const [
+          Icon(Icons.lock_person_outlined, size: 42, color: yellow),
+          SizedBox(height: 14),
+          Text(
+            'Esta función está protegida por el rol del usuario.',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          ),
+          SizedBox(height: 8),
+          Text(
+            'Ingresa en Acceso con una cuenta autorizada para continuar.',
+            style: TextStyle(color: muted),
           ),
         ],
       ),
