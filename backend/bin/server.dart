@@ -212,6 +212,7 @@ Future<Response> createShipment(Connection db, Request request) async {
     final sender = payload['sender'] as Map<String, dynamic>?;
     final recipient = payload['recipient'] as Map<String, dynamic>?;
     final package = payload['package'] as Map<String, dynamic>?;
+    final paymentMode = payload['paymentMode']?.toString() ?? 'DESTINO';
     final kg = (package?['weightKg'] as num?)?.toDouble();
     if (origin == null ||
         destination == null ||
@@ -219,6 +220,7 @@ Future<Response> createShipment(Connection db, Request request) async {
         sender == null ||
         recipient == null ||
         package == null ||
+        !const ['ORIGEN', 'DESTINO'].contains(paymentMode) ||
         kg == null ||
         kg <= 0 ||
         kg > 30) {
@@ -254,14 +256,15 @@ Future<Response> createShipment(Connection db, Request request) async {
                   .clamp(0, double.infinity) *
               toNumber(route['additional_kg_amount']).toDouble();
       final inserted = await tx.execute(Sql.named('''
-        insert into shipments(sender_id,recipient_id,route_id,tariff_id,fee)
-        values(@sender,@recipient,@route,@tariff,@fee) returning id,code'''),
+        insert into shipments(sender_id,recipient_id,route_id,tariff_id,fee,payment_mode)
+        values(@sender,@recipient,@route,@tariff,@fee,@paymentMode) returning id,code'''),
           parameters: {
             'sender': senderId,
             'recipient': recipientId,
             'route': route['id'],
             'tariff': route['tariff_id'],
-            'fee': fee
+            'fee': fee,
+            'paymentMode': paymentMode,
           });
       final shipment = rowToMap(inserted.first);
       await tx.execute(
@@ -272,6 +275,18 @@ Future<Response> createShipment(Connection db, Request request) async {
             'description': package['description'].toString(),
             'kg': kg
           });
+      if (paymentMode == 'ORIGEN') {
+        await tx.execute(
+          Sql.named('''
+            insert into payments(shipment_id,amount,method,reference)
+            values(@shipment,@amount,'EFECTIVO',@reference)'''),
+          parameters: {
+            'shipment': shipment['id'],
+            'amount': fee,
+            'reference': 'REC-${shipment['code']}',
+          },
+        );
+      }
       await tx.execute(
           Sql.named(
               '''insert into shipment_events(shipment_id,agency_id,event_type,note) values(@id,@agency,'RECIBIDA','Guía creada desde la recepción web')'''),
@@ -279,7 +294,12 @@ Future<Response> createShipment(Connection db, Request request) async {
             'id': shipment['id'],
             'agency': route['origin_agency_id']
           });
-      return {'code': shipment['code'], 'fee': fee};
+      return {
+        'code': shipment['code'],
+        'fee': fee,
+        'paymentMode': paymentMode,
+        'balance': paymentMode == 'ORIGEN' ? 0 : fee,
+      };
     });
     return jsonResponse(result, status: 201);
   } catch (e) {

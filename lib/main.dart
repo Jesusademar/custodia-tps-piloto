@@ -108,6 +108,7 @@ class DemoStore {
       'route': 'La Paz → Cochabamba',
       'status': 'EN_TRANSITO',
       'balance': 0.0,
+      'paymentMode': 'ORIGEN',
       'events': [
         {'type': 'RECIBIDA', 'at': '25 nov · 09:10', 'agency': 'La Paz'},
         {'type': 'ASIGNADA', 'at': '25 nov · 09:35', 'agency': 'La Paz'},
@@ -119,6 +120,7 @@ class DemoStore {
       'route': 'Cochabamba → Santa Cruz',
       'status': 'DISPONIBLE',
       'balance': 0.0,
+      'paymentMode': 'ORIGEN',
       'events': [
         {'type': 'RECIBIDA', 'at': '25 nov · 08:20', 'agency': 'Cochabamba'},
         {'type': 'EN_TRANSITO', 'at': '25 nov · 08:50', 'agency': 'Cochabamba'},
@@ -130,6 +132,7 @@ class DemoStore {
       'route': 'Santa Cruz → La Paz',
       'status': 'RECIBIDA',
       'balance': 18.0,
+      'paymentMode': 'DESTINO',
       'events': [
         {'type': 'RECIBIDA', 'at': '25 nov · 11:48', 'agency': 'Santa Cruz'},
       ],
@@ -232,16 +235,30 @@ class DemoStore {
       'code': code,
       'route': '${request['origin']} → ${request['destination']}',
       'status': 'RECIBIDA',
-      'balance': request['fee'] ?? 0.0,
+      'balance': request['paymentMode'] == 'ORIGEN'
+          ? 0.0
+          : request['fee'] ?? 0.0,
       'senderName': (request['sender'] as Map?)?['name'],
       'recipientName': (request['recipient'] as Map?)?['name'],
       'packageDescription': (request['package'] as Map?)?['description'],
       'weightKg': (request['package'] as Map?)?['weightKg'],
       'fee': request['fee'] ?? 0.0,
-      'paymentMode': 'PENDIENTE_DE_COBRO',
+      'paymentMode': request['paymentMode'] ?? 'DESTINO',
       'createdAt': 'Ahora',
       'events': [
         {'type': 'RECIBIDA', 'at': 'Ahora', 'agency': request['origin']},
+        if (request['paymentMode'] == 'ORIGEN')
+          {
+            'type': 'COBRO_ORIGEN_CONFIRMADO',
+            'at': 'Ahora',
+            'agency': request['origin'],
+          }
+        else
+          {
+            'type': 'SALDO_PENDIENTE_DESTINO',
+            'at': 'Ahora',
+            'agency': request['origin'],
+          },
       ],
     };
     _shipments.add(shipment);
@@ -331,17 +348,29 @@ class _ShellState extends State<Shell> {
       const Scope(),
     ];
     return Scaffold(
-      body: SafeArea(
-        child: Row(
-          children: [
-            Sidebar(selected: page, onTap: (v) => setState(() => page = v)),
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                child: KeyedSubtree(key: ValueKey(page), child: screens[page]),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: [Color(0xFF123B5F), navy, Color(0xFF08182E)],
+          ),
+        ),
+        child: SafeArea(
+          child: Row(
+            children: [
+              Sidebar(selected: page, onTap: (v) => setState(() => page = v)),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  child: KeyedSubtree(
+                    key: ValueKey(page),
+                    child: screens[page],
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -638,6 +667,22 @@ class Dashboard extends StatelessWidget {
                 ),
               ),
             ),
+            OutlinedButton.icon(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => const PresentationDialog(),
+              ),
+              icon: const Icon(Icons.present_to_all_outlined),
+              label: const Text('Guion de exposición'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: yellow,
+                side: BorderSide(color: yellow.withValues(alpha: .65)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 15,
+                ),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 22),
@@ -704,6 +749,214 @@ class Dashboard extends StatelessWidget {
                     ],
                   );
           },
+        ),
+      ],
+    ),
+  );
+}
+
+class PresentationDialog extends StatelessWidget {
+  const PresentationDialog({super.key});
+
+  @override
+  Widget build(BuildContext c) => Dialog(
+    backgroundColor: Colors.transparent,
+    insetPadding: const EdgeInsets.all(22),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 860, maxHeight: 760),
+      child: Container(
+        padding: const EdgeInsets.all(26),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF174363), navy],
+          ),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: aqua.withValues(alpha: .55)),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x99000000),
+              blurRadius: 34,
+              offset: Offset(0, 16),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: yellow,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(Icons.school_outlined, color: navy),
+                ),
+                const SizedBox(width: 13),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Guion para exponer el TPS',
+                        style: TextStyle(
+                          fontSize: 23,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        'Proyecto de encomiendas interdepartamentales',
+                        style: TextStyle(color: muted),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(c),
+                  icon: const Icon(Icons.close, color: muted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            const Notice(
+              text: 'Idea central: una sola guía conserva la trazabilidad desde recepción hasta entrega, con cobro, manifiesto, arribo, incidencias y reporte.',
+              color: yellow,
+            ),
+            const SizedBox(height: 18),
+            const Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    PresentationPoint(
+                      n: '01',
+                      title: 'Contexto y actores',
+                      body: 'Presenta el piloto entre La Paz, Cochabamba y Santa Cruz. Explica los roles: agente, cajero, operaciones, jefatura y administrador.',
+                      caseId: 'CU-11',
+                    ),
+                    PresentationPoint(
+                      n: '02',
+                      title: 'Recepción y tarifa',
+                      body: 'Registra remitente, destinatario, ruta y bulto. Calcula la tarifa vigente y elige si paga el remitente ahora o queda saldo para el destinatario.',
+                      caseId: 'CU-01 · CU-02',
+                    ),
+                    PresentationPoint(
+                      n: '03',
+                      title: 'Caja y despacho',
+                      body: 'Muestra el cobro con comprobante, luego el manifiesto: seleccionar guías recibidas, asignar, contar y cerrar salida.',
+                      caseId: 'CU-03 · CU-04',
+                    ),
+                    PresentationPoint(
+                      n: '04',
+                      title: 'Arribo y entrega',
+                      body: 'En destino se concilia el manifiesto. La entrega exige receptor acreditado y saldo en cero; el sistema emite constancia.',
+                      caseId: 'CU-05 · CU-07',
+                    ),
+                    PresentationPoint(
+                      n: '05',
+                      title: 'Consulta e incidencias',
+                      body: 'Rastrear enseña estado e historial cronológico. Si hay diferencia, abre una incidencia y protege la custodia.',
+                      caseId: 'CU-06 · CU-08',
+                    ),
+                    PresentationPoint(
+                      n: '06',
+                      title: 'Control y cierre',
+                      body: 'Administración versiona tarifas y deja auditoría. Reportes consolida operación, saldos e incidencias para jefatura.',
+                      caseId: 'CU-09 · CU-10',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                const Icon(
+                  Icons.tips_and_updates_outlined,
+                  color: aqua,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Tip: abre cada pantalla y usa el checklist. Así demuestras cada paso sin saltarte el caso de uso.',
+                    style: TextStyle(color: muted, fontSize: 12),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(c),
+                  child: const Text('Listo para presentar'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class PresentationPoint extends StatelessWidget {
+  const PresentationPoint({
+    super.key,
+    required this.n,
+    required this.title,
+    required this.body,
+    required this.caseId,
+  });
+  final String n, title, body, caseId;
+  @override
+  Widget build(BuildContext c) => Padding(
+    padding: const EdgeInsets.only(bottom: 13),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 31,
+          height: 31,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: aqua.withValues(alpha: .15),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Text(
+            n,
+            style: const TextStyle(
+              color: aqua,
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  Text(
+                    caseId,
+                    style: const TextStyle(
+                      color: yellow,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(body, style: const TextStyle(color: muted, height: 1.35)),
+            ],
+          ),
         ),
       ],
     ),
@@ -1118,6 +1371,7 @@ class _RegisterState extends State<Register> {
   String? result;
   String? quoteError;
   Map<String, dynamic>? tariff;
+  String paymentMode = 'ORIGEN';
   @override
   void dispose() {
     for (final x in [sender, sdoc, recipient, rdoc, desc, weight]) {
@@ -1172,6 +1426,7 @@ class _RegisterState extends State<Register> {
     final request = <String, dynamic>{
       'origin': origin,
       'destination': dest,
+      'paymentMode': paymentMode,
       'sender': {'name': sender.text, 'document': sdoc.text},
       'recipient': {'name': recipient.text, 'document': rdoc.text},
       'package': {'description': desc.text, 'weightKg': kg},
@@ -1186,7 +1441,7 @@ class _RegisterState extends State<Register> {
         if (mounted) {
           setState(
             () => result =
-                'Guía ${r['code']} registrada. Costo de envío: Bs ${((r['fee'] as num?) ?? 0).toStringAsFixed(2)}. Ya puedes rastrearla.',
+                'Guía ${r['code']} registrada. ${paymentMode == 'ORIGEN' ? 'El remitente pagó Bs ${((r['fee'] as num?) ?? 0).toStringAsFixed(2)} y se emitió el comprobante.' : 'Quedó un saldo pendiente de Bs ${((r['fee'] as num?) ?? 0).toStringAsFixed(2)} para cobrar al destinatario.'}',
           );
         }
         return;
@@ -1196,7 +1451,7 @@ class _RegisterState extends State<Register> {
       if (mounted) {
         setState(
           () => result =
-              'Guía ${r['code']} creada con estado RECIBIDA. Costo de envío calculado: Bs ${((r['fee'] as num?) ?? 0).toStringAsFixed(2)}.',
+              'Guía ${r['code']} creada con estado RECIBIDA. ${paymentMode == 'ORIGEN' ? 'Cobro del remitente confirmado.' : 'Saldo pendiente del destinatario registrado.'}',
         );
       }
     } catch (_) {
@@ -1208,7 +1463,7 @@ class _RegisterState extends State<Register> {
       if (mounted) {
         setState(
           () => result =
-              'Guía ${r['code']} creada en modo presentación. Costo de envío: Bs ${((r['fee'] as num?) ?? 0).toStringAsFixed(2)}.',
+              'Guía ${r['code']} creada en modo presentación. ${paymentMode == 'ORIGEN' ? 'Cobro del remitente confirmado.' : 'Saldo pendiente del destinatario: Bs ${((r['fee'] as num?) ?? 0).toStringAsFixed(2)}.'}',
         );
       }
     } finally {
@@ -1328,6 +1583,44 @@ class _RegisterState extends State<Register> {
               const SizedBox(height: 12),
               Notice(text: quoteError!, color: const Color(0xFFF29279)),
             ],
+            const SizedBox(height: 30),
+            const Section(n: '04', t: 'Responsable del pago'),
+            const SizedBox(height: 14),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(
+                  value: 'ORIGEN',
+                  icon: Icon(Icons.payments_outlined),
+                  label: Text('Paga remitente ahora'),
+                ),
+                ButtonSegment(
+                  value: 'DESTINO',
+                  icon: Icon(Icons.account_balance_wallet_outlined),
+                  label: Text('Saldo pendiente destino'),
+                ),
+              ],
+              selected: {paymentMode},
+              onSelectionChanged: (v) => setState(() => paymentMode = v.first),
+            ),
+            const SizedBox(height: 14),
+            Notice(
+              text: paymentMode == 'ORIGEN'
+                  ? 'Pago de origen: el remitente cancela el total al registrar. Se guarda el comprobante y la guía queda sin saldo.'
+                  : 'Pago de destino: la guía viaja con saldo pendiente. El destinatario debe cancelarlo antes de confirmar la entrega.',
+              color: paymentMode == 'ORIGEN' ? aqua : yellow,
+            ),
+            const SizedBox(height: 20),
+            UseCaseSteps(
+              title: 'Flujo CU-01 y CU-02',
+              current: tariff == null ? 2 : 4,
+              steps: const [
+                'Capturar partes, ruta y bulto',
+                'Validar peso cobrable del piloto',
+                'Seleccionar tarifa vigente',
+                'Mostrar flete, versión y responsable del pago',
+                'Confirmar recepción y registrar el primer evento',
+              ],
+            ),
             const SizedBox(height: 24),
             if (result != null)
               Notice(
@@ -1532,6 +1825,16 @@ class _TrackState extends State<Track> {
               ],
             ),
           ),
+        ),
+        const SizedBox(height: 18),
+        UseCaseSteps(
+          title: 'Pasos del CU-06',
+          current: shipment == null ? 1 : 3,
+          steps: const [
+            'Introducir código de guía',
+            'Buscar guía autorizada',
+            'Mostrar estado e historial cronológico',
+          ],
         ),
         const SizedBox(height: 20),
         if (error != null) Notice(text: error!, color: const Color(0xFFF29279)),
@@ -1759,14 +2062,77 @@ class _OperationsState extends State<Operations> {
   String code = 'ENC000000003';
   String? feedback;
   bool difference = false;
+  int completed = 0;
+  bool completedFlow = false;
 
   Map<String, dynamic>? get shipment => DemoStore.track(code);
   String get route => '${shipment?['route'] ?? 'Guía no encontrada'}';
 
+  List<String> get steps => switch (active) {
+    'CU-03' => const [
+      'Consultar guía y saldo actual',
+      'Capturar monto y medio de cobro',
+      'Verificar pago y evitar duplicidad',
+      'Confirmar cobro',
+      'Emitir comprobante',
+    ],
+    'CU-04' => const [
+      'Elegir viaje activo',
+      'Seleccionar guías RECIBIDAS',
+      'Asignar y contar bultos',
+      'Revisar manifiesto',
+      'Cerrar manifiesto y registrar salida',
+    ],
+    'CU-05' => const [
+      'Abrir manifiesto en destino',
+      'Contar bultos por guía',
+      'Registrar diferencias si existen',
+      'Confirmar conciliación de arribo',
+    ],
+    'CU-07' => const [
+      'Consultar guía disponible',
+      'Acreditar al receptor',
+      'Verificar saldo y bloqueo',
+      'Obtener constancia',
+      'Confirmar entrega',
+      'Emitir constancia',
+    ],
+    _ => const [
+      'Elegir tipo de incidencia',
+      'Describir hecho y evidencia',
+      'Asignar responsable y bloqueo',
+      'Registrar resolución o estado en revisión',
+    ],
+  };
+
   Future<void> refresh(String message) async {
     await widget.onChanged();
-    if (mounted) setState(() => feedback = message);
+    if (mounted) {
+      setState(() {
+        feedback = message;
+        completedFlow = true;
+      });
+    }
   }
+
+  Future<void> continueFlow() async {
+    if (completed < steps.length) {
+      setState(() {
+        completed++;
+        feedback =
+            'Paso $completed de ${steps.length} validado: ${steps[completed - 1]}.';
+      });
+      return;
+    }
+    await run();
+  }
+
+  void resetFlow() => setState(() {
+    completed = 0;
+    completedFlow = false;
+    feedback = null;
+    difference = false;
+  });
 
   Future<void> run() async {
     final item = shipment;
@@ -1882,6 +2248,8 @@ class _OperationsState extends State<Operations> {
                   selected: active == item.$1,
                   onSelected: (_) => setState(() {
                     active = item.$1;
+                    completed = 0;
+                    completedFlow = false;
                     feedback = null;
                     difference = false;
                   }),
@@ -1909,11 +2277,19 @@ class _OperationsState extends State<Operations> {
                   value: code,
                   onChanged: (v) => setState(() {
                     code = v!;
+                    completed = 0;
+                    completedFlow = false;
                     feedback = null;
                   }),
                 ),
                 const SizedBox(height: 14),
                 _ShipmentSummary(item: shipment),
+                const SizedBox(height: 18),
+                UseCaseSteps(
+                  title: 'Pasos obligatorios de $active',
+                  steps: steps,
+                  current: completed,
+                ),
                 if (active == 'CU-05') ...[
                   const SizedBox(height: 12),
                   SwitchListTile.adaptive(
@@ -1924,7 +2300,11 @@ class _OperationsState extends State<Operations> {
                       style: TextStyle(color: muted),
                     ),
                     value: difference,
-                    onChanged: (v) => setState(() => difference = v),
+                    onChanged: (v) => setState(() {
+                      difference = v;
+                      completed = 0;
+                      completedFlow = false;
+                    }),
                     activeTrackColor: const Color(0xFFF29279),
                   ),
                 ],
@@ -1938,22 +2318,28 @@ class _OperationsState extends State<Operations> {
                 ],
                 const SizedBox(height: 18),
                 FilledButton.icon(
-                  onPressed: run,
+                  onPressed: completedFlow ? null : continueFlow,
                   icon: Icon(
                     active == 'CU-08'
                         ? Icons.report_outlined
                         : Icons.check_circle_outline,
                   ),
-                  label: Text(switch (active) {
-                    'CU-03' => 'Registrar cobro',
-                    'CU-04' => 'Cerrar manifiesto y despachar',
-                    'CU-05' =>
-                      difference
-                          ? 'Abrir incidencia de arribo'
-                          : 'Confirmar conciliación',
-                    'CU-07' => 'Confirmar entrega y emitir constancia',
-                    _ => 'Registrar incidencia',
-                  }),
+                  label: Text(
+                    completedFlow
+                        ? 'Caso de uso finalizado'
+                        : completed < steps.length
+                        ? 'Validar paso ${completed + 1}: ${steps[completed]}'
+                        : switch (active) {
+                            'CU-03' => 'Registrar cobro y emitir comprobante',
+                            'CU-04' => 'Cerrar manifiesto y despachar',
+                            'CU-05' =>
+                              difference
+                                  ? 'Abrir incidencia de arribo'
+                                  : 'Confirmar conciliación',
+                            'CU-07' => 'Confirmar entrega y emitir constancia',
+                            _ => 'Registrar incidencia',
+                          },
+                  ),
                   style: FilledButton.styleFrom(
                     backgroundColor: yellow,
                     foregroundColor: navy,
@@ -1968,6 +2354,14 @@ class _OperationsState extends State<Operations> {
                             feedback!.contains('saldo')
                         ? const Color(0xFFF29279)
                         : aqua,
+                  ),
+                ],
+                if (completedFlow) ...[
+                  const SizedBox(height: 12),
+                  TextButton.icon(
+                    onPressed: resetFlow,
+                    icon: const Icon(Icons.restart_alt),
+                    label: const Text('Reiniciar simulación del caso'),
                   ),
                 ],
               ],
@@ -2116,6 +2510,17 @@ class _ManagementState extends State<Management> {
                         ],
                       ),
                       const SizedBox(height: 18),
+                      UseCaseSteps(
+                        title: 'Pasos del CU-10',
+                        current: generated ? 4 : 3,
+                        steps: const [
+                          'Elegir tipo y periodo',
+                          'Aplicar filtros por agencia',
+                          'Generar y revisar totales',
+                          'Exportar reporte autorizado',
+                        ],
+                      ),
+                      const SizedBox(height: 18),
                       FilledButton.icon(
                         onPressed: () => setState(() => generated = true),
                         icon: const Icon(Icons.assessment_outlined),
@@ -2168,6 +2573,17 @@ class _ManagementState extends State<Management> {
                             width: 200,
                             value: '2.00',
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      UseCaseSteps(
+                        title: 'Pasos del CU-09',
+                        current: saved ? 4 : 3,
+                        steps: const [
+                          'Seleccionar agencia, ruta o tarifa',
+                          'Validar datos y vigencia',
+                          'Confirmar cambio sensible',
+                          'Registrar auditoría',
                         ],
                       ),
                       const SizedBox(height: 18),
@@ -2239,6 +2655,16 @@ class _AccessState extends State<Access> {
             onChanged: (v) => setState(() => role = v!),
           ),
           const SizedBox(height: 18),
+          UseCaseSteps(
+            title: 'Pasos del CU-11',
+            current: signedIn ? 3 : 2,
+            steps: const [
+              'Ingresar credenciales',
+              'Verificar estado de usuario',
+              'Abrir sesión con rol y agencia',
+            ],
+          ),
+          const SizedBox(height: 18),
           FilledButton.icon(
             onPressed: () => setState(() => signedIn = !signedIn),
             icon: Icon(signedIn ? Icons.logout : Icons.login),
@@ -2259,6 +2685,80 @@ class _AccessState extends State<Access> {
           ),
         ],
       ),
+    ),
+  );
+}
+
+class UseCaseSteps extends StatelessWidget {
+  const UseCaseSteps({
+    super.key,
+    required this.title,
+    required this.steps,
+    required this.current,
+  });
+  final String title;
+  final List<String> steps;
+  final int current;
+
+  @override
+  Widget build(BuildContext c) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(17),
+    decoration: BoxDecoration(
+      gradient: LinearGradient(colors: [aqua.withValues(alpha: .10), navy]),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: aqua.withValues(alpha: .35)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.account_tree_outlined, color: aqua, size: 18),
+            const SizedBox(width: 8),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+            const Spacer(),
+            Text(
+              '$current/${steps.length}',
+              style: const TextStyle(color: aqua, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+        const SizedBox(height: 13),
+        for (var i = 0; i < steps.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Icon(
+                  i < current
+                      ? Icons.check_circle
+                      : i == current
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  color: i < current
+                      ? aqua
+                      : i == current
+                      ? yellow
+                      : muted,
+                  size: 18,
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    '${i + 1}. ${steps[i]}',
+                    style: TextStyle(
+                      color: i < current ? paper : muted,
+                      fontWeight: i == current
+                          ? FontWeight.w700
+                          : FontWeight.w400,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     ),
   );
 }
@@ -2409,9 +2909,20 @@ class Surface extends StatelessWidget {
   Widget build(BuildContext c) => Container(
     padding: const EdgeInsets.all(24),
     decoration: BoxDecoration(
-      color: blue,
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF174363), blue],
+      ),
       borderRadius: BorderRadius.circular(18),
       border: Border.all(color: const Color(0xFF36536E)),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x44000000),
+          blurRadius: 18,
+          offset: Offset(0, 9),
+        ),
+      ],
     ),
     child: child,
   );
